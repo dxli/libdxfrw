@@ -54,6 +54,50 @@ bool dx_iface::registerDxfMeshClass(DRW::Version v,
         return true;
     }
 
+namespace {
+
+// Keep unrelated rows in order. Replace a matching row even at count zero,
+// but never introduce an unused class or publish a partially checked list.
+bool normalizeDxfOutputClass(std::vector<DRW_Class>& classes, DRW_Class canonical,
+                             int count, const char* alias = nullptr,
+                             std::string* conflictDetail = nullptr) {
+    std::vector<DRW_Class> normalized;
+    normalized.reserve(classes.size() + (count != 0 ? 1u : 0u));
+    bool found = false;
+    for (const DRW_Class& candidate : classes) {
+        const bool sameRecord = sameAsciiName(candidate.recName, canonical.recName)
+            || (alias != nullptr && sameAsciiName(candidate.recName, alias));
+        const bool sameClass = sameAsciiName(candidate.className, canonical.className);
+        if (!sameRecord && !sameClass) {
+            normalized.push_back(candidate);
+            continue;
+        }
+        if (!sameRecord || !sameClass || found
+            || !sameAsciiName(candidate.appName, canonical.appName)
+            || candidate.proxyFlag != canonical.proxyFlag
+            || candidate.entityFlag != canonical.entityFlag
+            || candidate.wasaProxyFlag != 0) {
+            if (conflictDetail != nullptr) {
+                *conflictDetail = "source CLASS row " + candidate.recName + "/"
+                    + candidate.className
+                    + " conflicts with canonical metadata or is duplicated for "
+                    + canonical.recName;
+            }
+            return false;
+        }
+        found = true;
+    }
+    if (found || count != 0) {
+        canonical.instanceCount = count;
+        canonical.wasaProxyFlag = 0;
+        normalized.push_back(std::move(canonical));
+    }
+    classes.swap(normalized);
+    return true;
+}
+
+}  // namespace
+
 bool dx_iface::registerDxfMLeaderStyleClass(std::vector<DRW_Class>& classes) {
         if (m_extensionMLeaderStyleHandles.empty())
             return true;
@@ -64,32 +108,8 @@ bool dx_iface::registerDxfMLeaderStyleClass(std::vector<DRW_Class>& classes) {
         DRW_Class canonical;
         if (!dxfRW::dxfClassForRecordName("MLEADERSTYLE", canonical))
             return false;
-        std::vector<DRW_Class> normalized;
-        normalized.reserve(classes.size() + 1u);
-        bool found = false;
-        for (const DRW_Class& candidate : classes) {
-            const bool sameRecord =
-                layoutSymbolKey(candidate.recName) == "MLEADERSTYLE";
-            const bool sameClass =
-                layoutSymbolKey(candidate.className) == "ACDBMLEADERSTYLE";
-            if (!sameRecord && !sameClass) {
-                normalized.push_back(candidate);
-                continue;
-            }
-            if (!sameRecord || !sameClass || found
-                || layoutSymbolKey(candidate.appName)
-                    != layoutSymbolKey(canonical.appName)
-                || candidate.proxyFlag != canonical.proxyFlag
-                || candidate.wasaProxyFlag != 0
-                || candidate.entityFlag != canonical.entityFlag)
-                return false;
-            found = true;
-        }
-        canonical.instanceCount = static_cast<int>(
-            m_extensionMLeaderStyleHandles.size());
-        normalized.push_back(std::move(canonical));
-        classes.swap(normalized);
-        return true;
+        return normalizeDxfOutputClass(classes, std::move(canonical),
+                                       static_cast<int>(m_extensionMLeaderStyleHandles.size()));
     }
 
 bool dx_iface::registerDxfNamedResourceClasses(std::vector<DRW_Class>& classes) {
@@ -111,36 +131,8 @@ bool dx_iface::registerDxfNamedResourceClasses(std::vector<DRW_Class>& classes) 
                     != layoutSymbolKey(className))
                 return false;
 
-            std::vector<DRW_Class> normalized;
-            normalized.reserve(classes.size() + (count != 0u ? 1u : 0u));
-            bool found = false;
-            for (const DRW_Class& candidate : classes) {
-                const bool sameRecord = layoutSymbolKey(candidate.recName)
-                    == layoutSymbolKey(recordName);
-                const bool sameClass = layoutSymbolKey(candidate.className)
-                    == layoutSymbolKey(className);
-                if (!sameRecord && !sameClass) {
-                    normalized.push_back(candidate);
-                    continue;
-                }
-                if (!sameRecord || !sameClass || found
-                    || layoutSymbolKey(candidate.appName)
-                        != layoutSymbolKey(canonical.appName)
-                    || candidate.proxyFlag != canonical.proxyFlag
-                    || candidate.entityFlag != canonical.entityFlag
-                    || candidate.wasaProxyFlag != 0)
-                    return false;
-                found = true;
-            }
-            if (!found && count == 0u) {
-                classes.swap(normalized);
-                return true;
-            }
-            canonical.instanceCount = static_cast<int>(count);
-            canonical.wasaProxyFlag = 0;
-            normalized.push_back(std::move(canonical));
-            classes.swap(normalized);
-            return true;
+            return normalizeDxfOutputClass(classes, std::move(canonical),
+                                           static_cast<int>(count));
         };
 
         std::unordered_set<std::uint32_t> materialHandles;
@@ -261,31 +253,8 @@ bool dx_iface::registerDxfSunClass(std::vector<DRW_Class>& classes) {
         DRW_Class canonical;
         if (!dxfRW::dxfClassForRecordName("SUN", canonical))
             return false;
-        std::vector<DRW_Class> normalized;
-        normalized.reserve(classes.size() + 1u);
-        bool found = false;
-        for (const DRW_Class& candidate : classes) {
-            const bool sameRecord = sameAsciiName(candidate.recName, "SUN")
-                || sameAsciiName(candidate.recName, "ACDBSUN");
-            const bool sameClass = sameAsciiName(candidate.className,
-                                                  "AcDbSun");
-            if (!sameRecord && !sameClass) {
-                normalized.push_back(candidate);
-                continue;
-            }
-            if (!sameRecord || !sameClass || found
-                || !sameAsciiName(candidate.appName, canonical.appName)
-                || candidate.proxyFlag != canonical.proxyFlag
-                || candidate.entityFlag != canonical.entityFlag
-                || candidate.wasaProxyFlag != 0)
-                return false;
-            found = true;
-        }
-        canonical.instanceCount = static_cast<int>(cData->suns.size());
-        canonical.wasaProxyFlag = 0;
-        normalized.push_back(std::move(canonical));
-        classes.swap(normalized);
-        return true;
+        return normalizeDxfOutputClass(classes, std::move(canonical),
+                                       static_cast<int>(cData->suns.size()), "ACDBSUN");
     }
 
 bool dx_iface::registerDxfAssociativeClasses(std::vector<DRW_Class>& classes,
@@ -414,37 +383,10 @@ bool dx_iface::registerDxfAssociativeClasses(std::vector<DRW_Class>& classes,
                     + " has no canonical DXF CLASS definition";
                 return false;
             }
-            std::vector<DRW_Class> normalized;
-            normalized.reserve(classes.size() + 1u);
-            bool found = false;
-            for (const DRW_Class& candidate : classes) {
-                const bool sameRecord = layoutSymbolKey(candidate.recName)
-                    == layoutSymbolKey(canonical.recName);
-                const bool sameClass = layoutSymbolKey(candidate.className)
-                    == layoutSymbolKey(canonical.className);
-                if (!sameRecord && !sameClass) {
-                    normalized.push_back(candidate);
-                    continue;
-                }
-                if (!sameRecord || !sameClass || found
-                    || layoutSymbolKey(candidate.appName)
-                        != layoutSymbolKey(canonical.appName)
-                    || candidate.proxyFlag != canonical.proxyFlag
-                    || candidate.entityFlag != canonical.entityFlag
-                    || candidate.wasaProxyFlag != 0) {
-                    associativeClassFailureDetail =
-                        "source CLASS row " + candidate.recName + "/"
-                        + candidate.className
-                        + " conflicts with canonical metadata or is duplicated for "
-                        + canonical.recName;
-                    return false;
-                }
-                found = true;
-            }
-            canonical.instanceCount = static_cast<int>(count.second);
-            canonical.wasaProxyFlag = 0;
-            normalized.push_back(std::move(canonical));
-            classes.swap(normalized);
+            if (!normalizeDxfOutputClass(classes, std::move(canonical),
+                                         static_cast<int>(count.second), nullptr,
+                                         &associativeClassFailureDetail))
+                return false;
         }
         return true;
     }
@@ -464,55 +406,17 @@ bool dx_iface::registerDxfDictionaryDefaultClasses(std::vector<DRW_Class>& class
                 || layoutSymbolKey(canonical.className)
                     != layoutSymbolKey(className))
                 return false;
-            std::vector<DRW_Class> normalized;
-            normalized.reserve(classes.size() + 1u);
-            bool found = false;
-            for (const DRW_Class& candidate : classes) {
-                const std::string candidateRecord =
-                    layoutSymbolKey(candidate.recName);
-                const std::string candidateClass =
-                    layoutSymbolKey(candidate.className);
-                const bool sameRecord = candidateRecord
-                        == layoutSymbolKey(recordName)
-                    || (alias != nullptr
-                        && candidateRecord == layoutSymbolKey(alias));
-                const bool sameClass = candidateClass
-                    == layoutSymbolKey(className);
-                if (!sameRecord && !sameClass) {
-                    normalized.push_back(candidate);
-                    continue;
-                }
-                if (!sameClass || !sameRecord || found
-                    || layoutSymbolKey(candidate.appName)
-                        != layoutSymbolKey(canonical.appName)
-                    || candidate.proxyFlag != canonical.proxyFlag
-                    || candidate.entityFlag != canonical.entityFlag
-                    || candidate.wasaProxyFlag != 0)
-                    return false;
-                found = true;
-            }
-            canonical.instanceCount = static_cast<int>(count);
-            canonical.wasaProxyFlag = 0;
-            normalized.push_back(std::move(canonical));
-            classes.swap(normalized);
-            return true;
+            return normalizeDxfOutputClass(classes, std::move(canonical),
+                                           static_cast<int>(count), alias);
         };
-        const bool callerDefaultPlotProfile =
-            m_dxfLayerMaterialState.defaultPlotSourceActive;
         const bool canonicalSource = cData && cData->sourceFormat == dx_source_format::DWG
             && (cData->sourceVersion == DRW::AC1015 || cData->sourceVersion == DRW::AC1024)
             && m_dwgDictionaryDefaultOutputSources.size() == 1u;
-        return registerClass((usesAc1027DefaultLayerProfile()
-                                  || canonicalSource
-                                  || m_dxfLayerMaterialState.plotActive
-                                  || callerDefaultPlotProfile)
-                                 ? "ACDBDICTIONARYWDFLT" : "DICTIONARYWDFLT",
+        const bool usePrefixedName = usesAc1027DefaultLayerProfile() || canonicalSource
+            || m_dxfLayerMaterialState.plotActive || m_dxfLayerMaterialState.defaultPlotSourceActive;
+        return registerClass(usePrefixedName ? "ACDBDICTIONARYWDFLT" : "DICTIONARYWDFLT",
                              "ACDBDICTIONARYWITHDEFAULT",
-                             (usesAc1027DefaultLayerProfile()
-                                  || canonicalSource
-                                  || m_dxfLayerMaterialState.plotActive
-                                  || callerDefaultPlotProfile)
-                                 ? "DICTIONARYWDFLT" : "ACDBDICTIONARYWDFLT",
+                             usePrefixedName ? "DICTIONARYWDFLT" : "ACDBDICTIONARYWDFLT",
                              m_extensionDictionaryWithDefaultHandles.size())
             && registerClass("ACDBPLACEHOLDER", "ACDBPLACEHOLDER", nullptr,
                              m_extensionPlaceholderHandles.size());
