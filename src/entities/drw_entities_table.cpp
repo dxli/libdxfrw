@@ -1720,52 +1720,40 @@ bool DRW_LWPolyline::parseCode(int code, const std::unique_ptr<dxfReader>& reade
     // the historical ordinal-array route for grouped coordinates detected
     // before any optional vertex field has been seen.
     auto& xState = m_dxfVertexFieldCounts[0];
-    const auto xCount = [&]() { return xState & lwpolylineCountMask; };
+    const auto xCount = xState & lwpolylineCountMask;
     const auto yCount = m_dxfVertexFieldCounts[1];
-    const bool groupedCoordinates = (code == 10 && xCount() > yCount)
-        || (code == 20 && yCount >= xCount());
+    const bool groupedCoordinates = (code == 10 && xCount > yCount)
+        || (code == 20 && yCount >= xCount);
     if ((xState & lwpolylineSawOptional) == 0u) {
         if (groupedCoordinates)
             xState |= lwpolylineGrouped;
         if ((code == 40 || code == 41 || code == 42 || code == 91)
-            && xCount() == 0u)
+            && xCount == 0u)
             xState |= lwpolylineGrouped;
     } else if ((xState & lwpolylineGrouped) == 0u && groupedCoordinates) {
         // The stream has already committed to interleaved vertex values;
         // a later grouped coordinate sequence has no unambiguous binding.
         return false;
     }
+    const auto readVertexDouble = [this, &reader](
+            std::size_t field, double DRW_Vertex2D::*member) {
+        const auto current = bindDxfVertexField(field);
+        if (!current)
+            return false;
+        (*current).*member = reader->getDouble();
+        return true;
+    };
     switch (code) {
-    case 10: {
-        const auto current = bindDxfVertexField(0u);
-        if (!current)
-            return false;
-        current->x = reader->getDouble();
-        break; }
-    case 20: {
-        const auto current = bindDxfVertexField(1u);
-        if (!current)
-            return false;
-        current->y = reader->getDouble();
-        break; }
-    case 40: {
-        const auto current = bindDxfVertexField(2u);
-        if (!current)
-            return false;
-        current->stawidth = reader->getDouble();
-        break; }
-    case 41: {
-        const auto current = bindDxfVertexField(3u);
-        if (!current)
-            return false;
-        current->endwidth = reader->getDouble();
-        break; }
-    case 42: {
-        const auto current = bindDxfVertexField(4u);
-        if (!current)
-            return false;
-        current->bulge = reader->getDouble();
-        break; }
+    case 10:
+        return readVertexDouble(0u, &DRW_Vertex2D::x);
+    case 20:
+        return readVertexDouble(1u, &DRW_Vertex2D::y);
+    case 40:
+        return readVertexDouble(2u, &DRW_Vertex2D::stawidth);
+    case 41:
+        return readVertexDouble(3u, &DRW_Vertex2D::endwidth);
+    case 42:
+        return readVertexDouble(4u, &DRW_Vertex2D::bulge);
     case 91: {
         const auto current = bindDxfVertexField(5u);
         if (!current)
@@ -1838,10 +1826,10 @@ std::shared_ptr<DRW_Vertex2D> DRW_LWPolyline::bindDxfVertexField(
         & lwpolylineCountMask;
     const bool ordinal = (m_dxfVertexFieldCounts[0]
         & lwpolylineGrouped) != 0u;
-    if (field >= 2u && !ordinal && xCount != 0u && state == xCount)
+    const bool bindToCurrent = field >= 2u && !ordinal && xCount != 0u;
+    if (bindToCurrent && state == xCount)
         return nullptr; // Duplicate optional field on this vertex.
-    const std::size_t index = field >= 2u && !ordinal && xCount != 0u
-        ? xCount - 1u : occurrence;
+    const std::size_t index = bindToCurrent ? xCount - 1u : occurrence;
     if (m_dxfVertexCountSeen && index >= static_cast<std::size_t>(vertexnum))
         return nullptr;
     if (index >= vertlist.size()) {
@@ -1857,7 +1845,7 @@ std::shared_ptr<DRW_Vertex2D> DRW_LWPolyline::bindDxfVertexField(
     }
     if (field == 0u)
         state = (state & ~lwpolylineCountMask) | (occurrence + 1u);
-    else if (field >= 2u && !ordinal && xCount != 0u)
+    else if (bindToCurrent)
         state = xCount; // One-based index of the last bound vertex.
     else
         ++state;
@@ -1868,12 +1856,10 @@ std::shared_ptr<DRW_Vertex2D> DRW_LWPolyline::bindDxfVertexField(
 }
 
 bool DRW_LWPolyline::validateDxf() const {
-    constexpr std::uint32_t countMask = 0x3FFFFFFFu;
-    constexpr std::uint32_t grouped = 0x80000000u;
-    const std::uint32_t xCount = m_dxfVertexFieldCounts[0] & countMask;
+    const std::uint32_t xCount = m_dxfVertexFieldCounts[0] & lwpolylineCountMask;
     // A grouped stream supplies no per-vertex delimiter for optional fields;
     // a partially populated field array cannot be mapped without guessing.
-    if ((m_dxfVertexFieldCounts[0] & grouped) != 0u
+    if ((m_dxfVertexFieldCounts[0] & lwpolylineGrouped) != 0u
         && std::any_of(m_dxfVertexFieldCounts.cbegin() + 2,
                        m_dxfVertexFieldCounts.cend(),
                        [xCount](std::uint32_t count) {
