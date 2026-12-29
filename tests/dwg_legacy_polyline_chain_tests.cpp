@@ -150,6 +150,11 @@ struct Adapter : LC3CompatCheck, DRW_DwgLegacyModelChainProvider,
             rejectedAlias=!output.writeDictionary(&dictionary);
         }
     }
+    bool finalizeDwgWriteStructure() override {
+        emittedBlockResult = {};
+        emittedBlockResultValid = output.getEmittedDwgBlockWriteResult(emittedBlockResult);
+        return emittedBlockResultValid;
+    }
     void writeEntities() override {
         receipt={}; preMutationPreserved=true; polyWrite=false;
         DRW_Line line; line.handle=kLine; line.basePoint={1.,2.,3.}; line.secPoint={4.,5.,6.};
@@ -328,10 +333,18 @@ struct Adapter : LC3CompatCheck, DRW_DwgLegacyModelChainProvider,
         const auto& last=receipt.frames.back().frame;
         if(!last.valid || last.objectHandle!=kSeqend) return false;
         const auto tail=links(last);
-        return tail.size()>=3u && tail[0]==kPoly && tail[1]==0u && tail[2]==0u;
+        const auto model=std::find_if(emittedBlockResult.blockRecords.cbegin(),
+            emittedBlockResult.blockRecords.cend(),[](const auto& block) {
+                return block.blockRecordHandle==DRW::DwgModelSpaceBlockRecordHandle;
+            });
+        return emittedBlockResultValid && receipt.parentOwnerHandle==DRW::NoHandle
+            && model!=emittedBlockResult.blockRecords.cend()
+            && model->entityHandles==std::vector<std::uint32_t>{kLine,kPoly,kCircle}
+            && tail.size()>=3u && tail[0]==kPoly && tail[1]==0u && tail[2]==0u;
     }
     dwgRW& output; Mode mode=Mode::Normal; bool polyWrite=false,preMutationPreserved=true;
     bool rejectedAlias=false,exceptionObserved=false; std::size_t aliasSlot=0;
+    DRW::DwgBlockWriteResult emittedBlockResult; bool emittedBlockResultValid=false;
     std::uint32_t seqendAfter=0; Receipt receipt;
 };
 

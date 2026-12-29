@@ -136,6 +136,11 @@ struct Adapter : LC3CompatCheck, DRW_DwgLegacyModelChainProvider,
             (void)output.writeLine(&line);(void)output.endBlockContent();
         }
     }
+    bool finalizeDwgWriteStructure() override {
+        emittedBlockResult = {};
+        emittedBlockResultValid = output.getEmittedDwgBlockWriteResult(emittedBlockResult);
+        return emittedBlockResultValid;
+    }
     static std::shared_ptr<DRW_Attrib> attribute(std::uint32_t handle,
         const char* tag,const char* text,DRW_Coord point,double height,double angle) {
         auto value=std::make_shared<DRW_Attrib>();value->handle=handle;
@@ -278,9 +283,11 @@ struct Adapter : LC3CompatCheck, DRW_DwgLegacyModelChainProvider,
     }
     static bool verify(const Receipt& r,std::uint32_t parent,std::uint32_t prev,std::uint32_t next,
                        const std::vector<std::uint32_t>& attrs,std::uint32_t seq) {
-        if(!r.valid||r.parentHandle!=parent||r.frames.size()!=attrs.size()+2u
+        if(!r.valid||r.parentHandle!=parent||r.parentOwnerHandle!=DRW::NoHandle
+           ||r.frames.size()!=attrs.size()+2u
            ||r.frames.front().role!=DRW::DwgCompoundEntityFrameRole::Parent
-           ||r.frames.back().role!=DRW::DwgCompoundEntityFrameRole::SeqEnd)return false;
+           ||r.frames.back().role!=DRW::DwgCompoundEntityFrameRole::SeqEnd)
+            return false;
         const auto& p=r.frames.front().frame;const auto pl=links(p);
         if(!p.valid||p.objectHandle!=parent||pl.size()<4u||pl[0]!=prev||pl[1]!=next
            ||pl[pl.size()-2]!=attrs.front()||pl.back()!=attrs.back())return false;
@@ -297,12 +304,28 @@ struct Adapter : LC3CompatCheck, DRW_DwgLegacyModelChainProvider,
         return f.valid&&f.objectHandle==seq&&l.size()>=3u&&l[0]==parent&&l[1]==0u&&l[2]==0u;
     }
     bool receiptValid() const {
-        return firstWrite&&secondWrite&&blockResult==kRecord
+        if (!emittedBlockResultValid) return false;
+        const auto model = std::find_if(emittedBlockResult.blockRecords.cbegin(),
+            emittedBlockResult.blockRecords.cend(), [](const auto& block) {
+                return block.blockRecordHandle == DRW::DwgModelSpaceBlockRecordHandle;
+            });
+        const auto target = std::find_if(emittedBlockResult.blockRecords.cbegin(),
+            emittedBlockResult.blockRecords.cend(), [](const auto& block) {
+                return block.blockRecordHandle == kRecord;
+            });
+        const bool ownersSeparate = model != emittedBlockResult.blockRecords.cend()
+            && target != emittedBlockResult.blockRecords.cend()
+            && model->entityHandles == std::vector<std::uint32_t>{kLine,kFirst,kCircle,kSecond,kLast}
+            && target->entityHandles.empty()
+            && target->insertHandles == std::vector<std::uint32_t>{kFirst,kSecond};
+        return ownersSeparate&&firstWrite&&secondWrite&&blockResult==kRecord
             &&verify(firstReceipt,kFirst,kLine,kCircle,{kAttr1,kAttr2},kSeq1)
             &&verify(secondReceipt,kSecond,kCircle,kLast,{kAttr3},kSeq2)
             &&firstReceipt.frames[0].frame.generation!=secondReceipt.frames[0].frame.generation;
     }
     dwgRW& output;Mode mode=Mode::Normal;std::uint32_t blockResult=0;
+    DRW::DwgBlockWriteResult emittedBlockResult;
+    bool emittedBlockResultValid=false;
     std::uint32_t namedStyle=0;
     bool firstWrite=false,secondWrite=false,mutationPreserved=true,exceptionObserved=false;
     bool rejectedAlias=false,groupRegistered=false,groupWritten=false;std::size_t aliasSlot=0;
@@ -320,12 +343,45 @@ struct NamedStyleReadback : LC3CompatCheck {
         }
     }
 };
+struct CompoundChainReadback : LC3CompatCheck {
+    void addLine(const DRW_Line& value) override {
+        if (value.handle == kLine || value.handle == kLast)
+            topLevelHandles.push_back(value.handle);
+    }
+    void addCircle(const DRW_Circle& value) override {
+        if (value.handle == kCircle) topLevelHandles.push_back(value.handle);
+    }
+    void addInsert(const DRW_Insert& value) override {
+        if (value.handle != kFirst && value.handle != kSecond) return;
+        topLevelHandles.push_back(value.handle);
+        const std::vector<std::uint32_t> expected = value.handle == kFirst
+            ? std::vector<std::uint32_t>{kAttr1,kAttr2}
+            : std::vector<std::uint32_t>{kAttr3};
+        if (value.attlist.size() != expected.size()) {
+            valid = false;
+            return;
+        }
+        for (std::size_t i = 0; i < expected.size(); ++i)
+            if (!value.attlist[i] || value.attlist[i]->handle != expected[i]
+                || value.attlist[i]->parentHandle != value.handle)
+                valid = false;
+    }
+    std::vector<std::uint32_t> topLevelHandles;
+    bool valid = true;
+};
 struct ScaleReadback : LC3CompatCheck {
     std::vector<std::array<double,3>> values;
     void addInsert(const DRW_Insert& value) override {
         if(value.handle==kFirst)values.push_back({{value.xscale,value.yscale,value.zscale}});
     }
 };
+bool checkCompoundChainReadback(const std::string& path) {
+    CompoundChainReadback capture;
+    dwgR reader(path.c_str());
+    return reader.read(&capture, false) && reader.getVersion() == DRW::AC1015
+        && capture.valid
+        && capture.topLevelHandles == std::vector<std::uint32_t>{kLine,kFirst,kCircle,kSecond,kLast};
+}
 }
 int main(int argc,char**argv){
     const bool keep=argc==2&&std::string(argv[1])=="--keep";
@@ -336,7 +392,9 @@ int main(int argc,char**argv){
     struct Cleanup{std::filesystem::path p;bool keep;~Cleanup(){if(!keep){std::error_code e;std::filesystem::remove_all(p,e);}}}cleanup{dir,keep};
     const auto path=(dir/"insert.dwg").string();dwgRW output(path.c_str());Adapter adapter(output);
     auto success=[&](Mode mode){adapter.mode=mode;return output.write(&adapter,DRW::AC1015,true)&&adapter.receiptValid();};
-    if(!success(Mode::Normal)){std::cerr<<"normal insert/receipts failed\n";return 1;}
+    if(!success(Mode::Normal) || !checkCompoundChainReadback(path)){
+        std::cerr<<"normal insert/owner-chain receipts or public readback failed\n";return 1;
+    }
     if(keep)std::filesystem::copy_file(path,dir/"two-inserts.dwg");
     if (!success(Mode::NamedStyle)) { std::cerr << "named style insert failed\n"; return 1; }
     if (keep) std::filesystem::copy_file(path, dir/"named-style-inserts.dwg");
