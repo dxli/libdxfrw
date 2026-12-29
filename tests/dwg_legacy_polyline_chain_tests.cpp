@@ -9,6 +9,7 @@
 #include <iostream>
 #include <iterator>
 #include <new>
+#include <utility>
 #include <vector>
 
 void drwThrowNextLegacyPolylineForTest();
@@ -40,7 +41,7 @@ namespace {
 constexpr std::uint32_t kLine=0x130u, kPoly=0x451u, kCircle=0x999u;
 constexpr std::array<std::uint32_t,3> kVertices{{0xA10u,0xA02u,0xA20u}};
 constexpr std::uint32_t kSeqend=0xA50u;
-enum class Mode { Normal, ThreeD, Singleton, TwoVertex, TwoVertex3D, ExplicitSeqend, WrongSeqend, InjectedSeqend, InjectedException, InjectedLateException,
+enum class Mode { Normal, Standalone, AfterLine, ThreeD, Singleton, TwoVertex, TwoVertex3D, ExplicitSeqend, WrongSeqend, InjectedSeqend, InjectedException, InjectedLateException,
                   MissingCompoundPlan, DuplicateCompoundPlan, WrongPlanParent,
                   EmptyPlan, OverBudgetPlan, RetainedFooter, DuplicatePlanVertex, PlanOwnerCollision, PlanSeqCollision,
                   ZeroPlanChild, ZeroPlanSeqend, ReservedPlanChild, ReservedPlanSeqend,
@@ -55,6 +56,18 @@ enum class Mode { Normal, ThreeD, Singleton, TwoVertex, TwoVertex3D, ExplicitSeq
                   BadVertexIndex4, Bad2DVertexFlags, Bad3DVertexFlags, Bad2DNegativeWidth,
                   Mesh, Polyface, WrongOrder, ExtraPolyline, Paper, OtherOwner };
 using Receipt=DRW::DwgCompoundEntityWriteReceipt;
+
+bool trailing(Mode mode) { return mode == Mode::Standalone || mode == Mode::AfterLine; }
+std::vector<std::uint32_t> expectedModel(Mode mode) {
+    if (mode == Mode::Standalone) return {kPoly};
+    if (mode == Mode::AfterLine) return {kLine,kPoly};
+    return {kLine,kPoly,kCircle};
+}
+std::size_t vertexCount(Mode mode) {
+    if (mode == Mode::Singleton) return 1u;
+    if (mode == Mode::TwoVertex || mode == Mode::TwoVertex3D || trailing(mode)) return 2u;
+    return kVertices.size();
+}
 
 struct TwoPolylineAdapter : LC3CompatCheck, DRW_DwgLegacyModelChainProvider,
         DRW_DwgLegacyPolylineChainProvider, DRW_DwgDefaultPlotStyleProvider {
@@ -109,20 +122,20 @@ struct Adapter : LC3CompatCheck, DRW_DwgLegacyModelChainProvider,
                  DRW_DwgLegacyPolylineChainProvider, DRW_DwgDefaultPlotStyleProvider {
     explicit Adapter(dwgRW& w) : output(w) {}
     std::vector<DRW_DwgLegacyModelChainEntry> dwgLegacyModelChain() const override {
+        if (mode == Mode::Standalone) return {{kPoly,DRW::POLYLINE}};
+        if (mode == Mode::AfterLine) return {{kLine,DRW::LINE},{kPoly,DRW::POLYLINE}};
         return {{kLine,DRW::LINE},{kPoly,DRW::POLYLINE},{kCircle,DRW::CIRCLE}};
     }
     std::vector<DRW_DwgLegacyPolylineChain> dwgLegacyPolylineChains() const override {
         DRW_DwgLegacyPolylineChain chain;
         chain.parentHandle=kPoly;
-        chain.vertexHandles.assign(kVertices.begin(),kVertices.end());
+        chain.vertexHandles.assign(kVertices.begin(),kVertices.begin() + vertexCount(mode));
         chain.seqendHandle=kSeqend;
         if(mode==Mode::OverBudgetPlan) {
             chain.vertexHandles.resize(999997u);
             for(std::uint32_t i=0;i<chain.vertexHandles.size();++i)
                 chain.vertexHandles[i]=0x10000u+i;
         }
-        if(mode==Mode::Singleton) chain.vertexHandles.resize(1);
-        if(mode==Mode::TwoVertex||mode==Mode::TwoVertex3D) chain.vertexHandles.resize(2);
         if(mode==Mode::WrongPlanParent) chain.parentHandle=0xB500u;
         if(mode==Mode::EmptyPlan) chain.vertexHandles.clear();
         if(mode==Mode::DuplicatePlanVertex) chain.vertexHandles[1]=chain.vertexHandles[0];
@@ -183,8 +196,7 @@ struct Adapter : LC3CompatCheck, DRW_DwgLegacyModelChainProvider,
         if(mode==Mode::Polyface) poly.flags=64;
         if(mode==Mode::Paper) poly.space=DRW::PaperSpace;
         if(mode==Mode::OtherOwner) poly.parentHandle=0xB200u;
-        std::size_t count=mode==Mode::Singleton?1u:
-            (mode==Mode::TwoVertex||mode==Mode::TwoVertex3D)?2u:3u;
+        std::size_t count = vertexCount(mode);
         if(mode==Mode::MissingVertex) count=2;
         if(mode==Mode::ExtraVertex) count=4;
         for(std::size_t i=0;i<count;++i) {
@@ -293,9 +305,10 @@ struct Adapter : LC3CompatCheck, DRW_DwgLegacyModelChainProvider,
                 }
             }
         };
-        if(mode==Mode::WrongOrder) { emitPolyline();emitLine(); }
+        if (mode == Mode::Standalone) emitPolyline();
+        else if(mode==Mode::WrongOrder) { emitPolyline();emitLine(); }
         else { emitLine();emitPolyline(); }
-        (void)output.writeCircle(&circle);
+        if (!trailing(mode)) (void)output.writeCircle(&circle);
         if(mode==Mode::ExtraPolyline) { DRW_Polyline extra; extra.handle=0xB220u; (void)output.writePolyline(&extra); }
     }
     static std::vector<std::uint64_t> links(const DRW::DwgObjectFrameReceipt& frame) {
@@ -306,8 +319,7 @@ struct Adapter : LC3CompatCheck, DRW_DwgLegacyModelChainProvider,
         return result;
     }
     bool receiptValid() const {
-        const auto count=mode==Mode::Singleton?1u:
-            (mode==Mode::TwoVertex||mode==Mode::TwoVertex3D)?2u:3u;
+        const auto count = vertexCount(mode);
         if(!polyWrite || !receipt.valid || receipt.parentHandle!=kPoly
            || receipt.frames.size()!=count+2u || seqendAfter!=kSeqend
            || receipt.frames.front().role!=DRW::DwgCompoundEntityFrameRole::Parent
@@ -318,7 +330,9 @@ struct Adapter : LC3CompatCheck, DRW_DwgLegacyModelChainProvider,
             [](const auto& occurrence) { return occurrence.stream==DRW::DwgObjectHandleStream::Handles
                 && occurrence.token.code==DRW::DwgHardOwnership && occurrence.token.reference==kSeqend; });
         if(seqReferences!=1) return false;
-        if(parentLinks.size()<4u || parentLinks[0]!=kLine || parentLinks[1]!=kCircle
+        if (!parentFrame.valid || parentFrame.objectHandle != kPoly || parentLinks.size() < 4u
+           || parentLinks[0] != (mode == Mode::Standalone ? 0u : kLine)
+           || parentLinks[1] != (trailing(mode) ? 0u : kCircle)
            || parentLinks[parentLinks.size()-2]!=kVertices[0]
            || parentLinks.back()!=kVertices[count-1]) return false;
         for(std::size_t i=0;i<count;++i) {
@@ -339,7 +353,7 @@ struct Adapter : LC3CompatCheck, DRW_DwgLegacyModelChainProvider,
             });
         return emittedBlockResultValid && receipt.parentOwnerHandle==DRW::NoHandle
             && model!=emittedBlockResult.blockRecords.cend()
-            && model->entityHandles==std::vector<std::uint32_t>{kLine,kPoly,kCircle}
+            && model->entityHandles == expectedModel(mode)
             && tail.size()>=3u && tail[0]==kPoly && tail[1]==0u && tail[2]==0u;
     }
     dwgRW& output; Mode mode=Mode::Normal; bool polyWrite=false,preMutationPreserved=true;
@@ -349,13 +363,15 @@ struct Adapter : LC3CompatCheck, DRW_DwgLegacyModelChainProvider,
 };
 
 struct PolylineReadback final : LC3CompatCheck {
-    explicit PolylineReadback(bool is3D) : threeDimensional(is3D) {}
+    explicit PolylineReadback(Mode mode) : threeDimensional(mode == Mode::ThreeD),
+        expectedVertices(trailing(mode) ? 2u : kVertices.size()) {}
+    void addLine(const DRW_Line& line) override { topLevelHandles.push_back(line.handle); }
+    void addCircle(const DRW_Circle& circle) override { topLevelHandles.push_back(circle.handle); }
     void addPolyline(const DRW_Polyline& poly) override {
-        if (poly.handle != kPoly) return;
-        ++matches;
-        valid = poly.vertlist.size() == kVertices.size() && poly.dwgSeqEndHandle() == kSeqend
+        topLevelHandles.push_back(poly.handle);
+        valid = poly.vertlist.size() == expectedVertices && poly.dwgSeqEndHandle() == kSeqend
             && ((poly.flags & 8) != 0) == threeDimensional;
-        for (std::size_t i = 0; valid && i < kVertices.size(); ++i) {
+        for (std::size_t i = 0; valid && i < expectedVertices; ++i) {
             const auto& vertex = poly.vertlist[i];
             valid = vertex && vertex->handle == kVertices[i] && vertex->parentHandle == kPoly
                 && vertex->dwgSubtype() == (threeDimensional ? DRW_Vertex::DwgSubtype::Vertex3D
@@ -365,15 +381,16 @@ struct PolylineReadback final : LC3CompatCheck {
         }
     }
     bool threeDimensional;
-    unsigned matches = 0;
+    std::size_t expectedVertices;
+    std::vector<std::uint32_t> topLevelHandles;
     bool valid = false;
 };
 
-bool checkReadback(const std::string& path, bool is3D) {
-    PolylineReadback capture(is3D);
+bool checkReadback(const std::string& path, Mode mode) {
+    PolylineReadback capture(mode);
     dwgR reader(path.c_str());
     return reader.read(&capture, false) && reader.getVersion() == DRW::AC1015
-        && capture.matches == 1u && capture.valid;
+        && capture.topLevelHandles == expectedModel(mode) && capture.valid;
 }
 }
 int main(int argc,char**argv) {
@@ -388,10 +405,16 @@ int main(int argc,char**argv) {
         adapter.mode=mode;
         return output.write(&adapter,DRW::AC1015,true) && adapter.receiptValid();
     };
-    if(!success(Mode::Normal) || !checkReadback(path, false)) {std::cerr<<"normal polyline/receipt/readback failed\n";return 1;}
-    if(keep)std::filesystem::copy_file(path,dir/"polyline2d.dwg");
-    if(!success(Mode::ThreeD) || !checkReadback(path, true)) {std::cerr<<"3d polyline/readback failed\n";return 1;}
-    if(keep)std::filesystem::copy_file(path,dir/"polyline3d.dwg");
+    for (const auto& item : {std::make_pair(Mode::Normal, "polyline2d.dwg"),
+                             std::make_pair(Mode::ThreeD, "polyline3d.dwg"),
+                             std::make_pair(Mode::Standalone, "polyline-only.dwg"),
+                             std::make_pair(Mode::AfterLine, "line-polyline.dwg")}) {
+        if (!success(item.first) || !checkReadback(path, item.first)) {
+            std::cerr << "polyline/owner-chain receipts or public readback failed for " << item.second << '\n';
+            return 1;
+        }
+        if (keep) std::filesystem::copy_file(path, dir / item.second);
+    }
     if(!success(Mode::TwoVertex)) {std::cerr<<"two vertex 2d polyline failed\n";return 1;}
     if(keep)std::filesystem::copy_file(path,dir/"polyline2d-two.dwg");
     if(!success(Mode::TwoVertex3D)) {std::cerr<<"two vertex 3d polyline failed\n";return 1;}
