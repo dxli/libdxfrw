@@ -647,11 +647,6 @@ dwgReader::journalPreparedInsertCommit(std::uint32_t handle,
   }
 
   journal.finish();
-  if (version < DRW::AC1018 && prepared.sequenceEnd != nullptr &&
-      pending.entity.haveNextLinks != 0 && sequenceHandle != DRW::NoHandle &&
-      sequenceHandle != std::numeric_limits<std::uint32_t>::max()) {
-    nextEntLink = sequenceHandle + 1u;
-  }
   if (prepared.sequenceEnd != nullptr)
     m_stagedSeqEnds.erase(sequenceHandle);
   eraseStagedAttributeIndex(handle, pending.attributes);
@@ -713,11 +708,6 @@ dwgReader::DwgMappedEntityOutcome dwgReader::deliverPreparedInsertCommit(
     return DwgMappedEntityOutcome::Rejected;
   }
 
-  if (version < DRW::AC1018 && prepared.sequenceEnd != nullptr &&
-      pending.entity.haveNextLinks != 0 && sequenceHandle != DRW::NoHandle &&
-      sequenceHandle != std::numeric_limits<std::uint32_t>::max()) {
-    nextEntLink = sequenceHandle + 1;
-  }
   if (prepared.sequenceEnd != nullptr)
     m_stagedSeqEnds.erase(sequenceHandle);
   eraseStagedAttributeIndex(handle, pending.attributes);

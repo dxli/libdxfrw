@@ -267,6 +267,8 @@ void verifyPolylineVertexOrderingAndClaims(TestContext& t,
 void testBoundedPolylineStagingGrowth(TestContext& t) {
     testMappedPolylineCrossBlockOwnership(t);
     testAc1015LegacyPolylineChainValidation(t);
+    testAc1015LegacyCompoundSuccessors(t, false);
+    testAc1015LegacyCompoundSuccessors(t, true);
     testAc1015LegacySharedPolylineWalk(t);
     testAc1015LegacySharedInsertWalk(t);
     testPolylineOwnershipPreflightIndex(t);

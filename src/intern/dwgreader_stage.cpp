@@ -33,6 +33,21 @@ Outcome stageWithDwgFrameLease(Lease *&active, Lease &lease, Outcome rejected,
   active = previous;
   return outcome;
 }
+
+// ODA §§20.4.1–2: Nolinks implies parent + 1. Only contiguous children
+// of this committed group interrupt the block chain. Its SEQEND and other
+// children may be anywhere in the handle map.
+std::uint32_t nextAfterLegacyCompound(
+    std::uint32_t parent, std::uint32_t sequence,
+    const std::unordered_set<std::uint32_t> &children) {
+  auto candidate = parent;
+  while (candidate != std::numeric_limits<std::uint32_t>::max()) {
+    ++candidate;
+    if (candidate != sequence && children.count(candidate) == 0u)
+      return candidate;
+  }
+  return DRW::NoHandle;
+}
 } // namespace
 
 bool dwgReader::readPreview(std::vector<DRW_DwgPreviewChunk>* output) try {
@@ -1315,13 +1330,20 @@ dwgReader::DwgMappedEntityOutcome dwgReader::stageLegacyInsertAggregate(
       }
     }
 
+    const auto committed = [this, haveNextLinks, insertHandle, sequenceHandle,
+                            &visitedHandles]() {
+      if (haveNextLinks)
+        nextEntLink = nextAfterLegacyCompound(insertHandle, sequenceHandle,
+                                               visitedHandles);
+      return DwgMappedEntityOutcome::CommittedCompound;
+    };
     if (preStagedSequence) {
       const auto pending = m_pendingInsertStates.find(insertHandle);
       if (pending == m_pendingInsertStates.end())
         return reject();
       pending->second.deferCommit = false;
       const DwgMappedEntityOutcome outcome = tryCommitPendingInsert(insertHandle, intfa);
-      return outcome == DwgMappedEntityOutcome::CommittedCompound ? outcome : reject();
+      return outcome == DwgMappedEntityOutcome::CommittedCompound ? committed() : reject();
     }
 
     const auto stagedSequenceIt = ObjectMap.find(sequenceHandle);
@@ -1345,7 +1367,7 @@ dwgReader::DwgMappedEntityOutcome dwgReader::stageLegacyInsertAggregate(
       restoreUnstagedLease(sequenceLease);
       return reject();
     }
-    return outcome;
+    return committed();
   } catch (...) {
     return reject();
   }
@@ -2100,10 +2122,9 @@ dwgReader::stageLegacyPolylineChain(DRW_Polyline &&polyline,
     }
 
     restoreLinks();
-    if (haveNextLinks &&
-        sequenceHandle != std::numeric_limits<std::uint32_t>::max()) {
-      nextEntLink = sequenceHandle + 1u;
-    }
+    if (haveNextLinks)
+      nextEntLink = nextAfterLegacyCompound(parentHandle, sequenceHandle,
+                                             visitedHandles);
     return outcome;
   } catch (...) {
     return reject();

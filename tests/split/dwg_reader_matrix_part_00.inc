@@ -1905,6 +1905,147 @@ void testAc1015LegacyPolylineChainValidation(TestContext& t) {
                  "AC1015 malformed POLYLINE leaves valid staged state");
     }
 }
+void testAc1015LegacyCompoundSuccessors(TestContext& t, bool insert) {
+    struct InsertFrame : DRW_Insert { using DRW_Insert::encodeDwg; };
+    struct AttributeFrame : DRW_Attrib { using DRW_Attrib::encodeDwg; };
+    constexpr auto version = DRW::AC1015;
+    constexpr std::uint32_t block = 0x50u, first = 0x100u;
+    constexpr auto maximum = std::numeric_limits<std::uint32_t>::max();
+    struct Layout {
+        const char* name;
+        std::uint32_t child, sequence, second;
+        bool explicitLink;
+    };
+    // Each first parent owns two consecutive children and a SEQEND. The
+    // outer chain skips only members immediately behind that parent.
+    for (const Layout layout : {
+             Layout{"adjacent", 0x101u, 0x103u, 0x104u, false},
+             Layout{"distant children", 0x500u, 0x502u, 0x101u, false},
+             Layout{"distant SEQEND", 0x101u, 0x502u, 0x103u, false},
+             Layout{"adjacent SEQEND only", 0x500u, 0x101u, 0x102u, false},
+             Layout{"explicit next", 0x500u, 0x502u, maximum - 3u, true}}) {
+        const auto label = std::string(insert ? "AC1015 INSERT " : "AC1015 POLYLINE ")
+            + layout.name;
+        PolylineStageTestReader reader;
+        reader.setReaderVersionForTest(version);
+        std::vector<std::uint8_t> source;
+        const auto group = [&](std::uint32_t parent, std::uint32_t child,
+                               std::uint32_t sequence, std::uint32_t next) {
+            const auto parentBody = [&](dwgBufferW* body, dwgBufferW* handles) {
+                std::optional<ScopedDwgLegacyEntityLinks> links;
+                if (next != 0u)
+                    links.emplace(body, handles, 0u, next);
+                if (insert) {
+                    InsertFrame value;
+                    value.handle = parent;
+                    value.parentHandle = block;
+                    value.blockRecH.ref = 0x60u;
+                    dwgHandle begin, end;
+                    begin.ref = child;
+                    end.ref = child + 1u;
+                    value.attribHandles = {begin, end};
+                    value.seqendH.ref = sequence;
+                    if (!value.encodeDwg(version, body, 0u, nullptr, handles))
+                        return false;
+                } else {
+                    DRW_Polyline value;
+                    value.handle = parent;
+                    value.parentHandle = block;
+                    value.flags = 8;
+                    value.setDwgSeqEndHandle(sequence);
+                    for (const auto handle : {child, child + 1u}) {
+                        DRW_Vertex vertex;
+                        vertex.handle = handle;
+                        vertex.parentHandle = parent;
+                        vertex.setDwgSubtype(DRW_Vertex::DwgSubtype::Vertex3D);
+                        value.addVertex(vertex);
+                    }
+                    if (!DrwEntityEncodeTestAccess::encodePolyline(value, version, body, handles))
+                        return false;
+                }
+                dwgBufferW exact;
+                const auto put = [&](std::uint8_t code, std::uint32_t target) {
+                    dwgHandle ref;
+                    ref.code = code;
+                    ref.ref = target;
+                    exact.putHandle(ref);
+                };
+                put(DRW::DwgSoftPointer, block);
+                put(DRW::DwgHardOwnership, 0u);
+                if (next != 0u) {
+                    put(DRW::DwgNullReference, 0u);
+                    put(0x0au, next - parent); // relative next entity
+                }
+                put(DRW::DwgNullReference, 0u);
+                if (insert)
+                    put(DRW::DwgHardPointer, 0x60u);
+                put(DRW::DwgSoftPointer, child);
+                put(DRW::DwgSoftPointer, child + 1u);
+                put(DRW::DwgHardOwnership, sequence);
+                handles->swap(exact);
+                return handles->isGood();
+            };
+            if (!reader.addEncodedEntityFrame(source, insert ? dwgType::INSERT
+                    : dwgType::POLYLINE_3D, parent, parentBody, version))
+                return false;
+            for (const auto handle : {child, child + 1u}) {
+                const auto childBody = [&](dwgBufferW* body, dwgBufferW* handles) {
+                    if (insert) {
+                        AttributeFrame value;
+                        value.handle = handle;
+                        value.parentHandle = parent;
+                        value.text = "value";
+                        value.tag = "TAG";
+                        value.height = 1.0;
+                        return value.encodeDwg(version, body, 0u, nullptr, handles);
+                    }
+                    DRW_Vertex value;
+                    value.handle = handle;
+                    value.parentHandle = parent;
+                    value.setDwgSubtype(DRW_Vertex::DwgSubtype::Vertex3D);
+                    return DrwEntityEncodeTestAccess::encodeVertex(value, version, body, handles);
+                };
+                if (!reader.addEncodedEntityFrame(source, insert ? dwgType::ATTRIB
+                        : dwgType::VERTEX_3D, handle, childBody, version))
+                    return false;
+            }
+            DRW_SeqEnd end;
+            end.handle = sequence;
+            end.parentHandle = parent;
+            return reader.addEncodedEntityFrame(source, dwgType::SEQEND, sequence,
+                [&](dwgBufferW* body, dwgBufferW* handles) {
+                    // Even the maximum handle can have explicit null links.
+                    ScopedDwgLegacyEntityLinks links(body, handles, 0u, 0u);
+                    return DrwEntityEncodeTestAccess::encodeSequenceEnd(end, version, body, handles);
+                }, version);
+        };
+        const bool encoded = group(first, layout.child, layout.sequence,
+                                   layout.explicitLink ? layout.second : 0u)
+            && group(layout.second, layout.second + 1u, layout.second + 3u, 0u);
+        t.expect(encoded, label + " encodes");
+        if (!encoded) continue;
+        DRW_Block_Record record;
+        record.handle = block;
+        record.name = "TWO_GROUPS";
+        DwgBlockOwnershipTestAccess::setLegacyEntityChain(record, first, layout.second);
+        PolylinePublicationSink sink;
+        dwgBuffer input(source.data(), source.size());
+        const bool walked = reader.walkBlockRecordEntities(&record, &input, sink, block, block);
+        const bool delivered = insert
+            ? sink.inserts.size() == 2u && sink.inserts[0].handle == first
+                && sink.inserts[1].handle == layout.second
+                && sink.inserts[0].attlist.size() == 2u && sink.inserts[1].attlist.size() == 2u
+            : sink.polylines.size() == 2u && sink.polylines[0].handle == first
+                && sink.polylines[1].handle == layout.second
+                && sink.polylines[0].vertlist.size() == 2u && sink.polylines[1].vertlist.size() == 2u;
+        t.expect(walked && delivered && reader.entityParseFailures() == 0u
+                     && reader.ObjectMap.empty() && reader.stagedStateIsEmpty()
+                     && reader.validateState(), label + " publishes both groups before the sweep");
+        if (layout.second == maximum - 3u)
+            t.expect(reader.legacyNextForTest() == 0u, label + " stops at maximum SEQEND");
+    }
+}
+
 void testAc1015LegacySharedInsertWalk(TestContext& t) {
     struct InsertFrame : DRW_Insert { using DRW_Insert::encodeDwg; };
     struct AttributeFrame : DRW_Attrib { using DRW_Attrib::encodeDwg; };
