@@ -397,12 +397,10 @@ bool dxfRW::validateHatchPayload(const DRW_Hatch *ent) const {
 
 bool dxfRW::preflightTableEntry(const DRW_TableEntry *ent) {
     if (!preflightDxfWrite() || ent == nullptr) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     if (ent->reactorHandles.size() > dwgSafety::MaxReactorCount) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     // The native presence bit is not the opaque DataStorage payload. Typed
     // table/object emission has no ACDS carrier contract; never erase it by
@@ -411,18 +409,15 @@ bool dxfRW::preflightTableEntry(const DRW_TableEntry *ent) {
         recordOperationDiagnostic(DRW::OperationPhase::Validation,
             DRW::OperationCause::ValidationFailure, "table-entry-datastorage-unsupported",
             "typed table/object DataStorage requires a qualified payload preservation route or explicit reconstruction");
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     if (version < DRW::AC1014) {
         if (!ent->appData.empty() || !ent->reactorHandles.empty()
             || ent->xDictHandle != 0) {
-            m_writeError = true;
-            return false;
+            return failDxfWrite();
         }
     } else if (!isValidDxfAppData(ent->appData)) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     return true;
 }
@@ -628,8 +623,7 @@ bool dxfRW::writeEntity(DRW_Entity *ent, bool captureSourceHandle,
     if (!writeEntityReferenceGroups(ent))
         return false;
     if (version >= DRW::AC1014 && !writeAppData(ent->appData)) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     if (version > DRW::AC1009) {
         writer->writeString(100, "AcDbEntity");
@@ -701,8 +695,7 @@ bool dxfRW::writeEntity(DRW_Entity *ent, bool captureSourceHandle,
             return failDxfWrite();
     }
     if (writer->hasWriteError()) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     return true;
 }
@@ -710,8 +703,7 @@ bool dxfRW::writeEntity(DRW_Entity *ent, bool captureSourceHandle,
 bool dxfRW::writeSequenceEnd(const DRW_SeqEnd *footer,
                              std::uint32_t ownerHandle) {
     if (!preflightDxfWrite() || ownerHandle == DRW::NoHandle) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
 
     if (footer != nullptr) {
@@ -733,19 +725,16 @@ bool dxfRW::writeSequenceEnd(const DRW_SeqEnd *footer,
         return false;
     if (!writer->writeString(0, "SEQEND")
         || !writer->writeString(5, toHexStr(sequenceHandle))) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     if (version > DRW::AC1014
         && !writer->writeString(330, toHexStr(ownerHandle))) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     if (version > DRW::AC1009
         && (!writer->writeString(100, "AcDbEntity")
             || !writer->writeString(8, "0"))) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     return !writer->hasWriteError();
 }
@@ -1053,8 +1042,7 @@ bool dxfRW::writeTableEntryAppData(const DRW_TableEntry& entry, bool emitReactor
     if (version < DRW::AC1014) {
         if (!entry.appData.empty() || (emitReactors && !entry.reactorHandles.empty())
             || entry.xDictHandle != 0) {
-            m_writeError = true;
-            return false;
+            return failDxfWrite();
         }
         return true;
     }
@@ -1064,19 +1052,16 @@ bool dxfRW::writeTableEntryAppData(const DRW_TableEntry& entry, bool emitReactor
         && !drw_detail::hasDxfAppReferenceGroup(entry.appData, 330)) {
         if (!DRW::reserve(reactors,
                           static_cast<int>(entry.reactorHandles.size()))) {
-            m_writeError = true;
-            return false;
+            return failDxfWrite();
         }
         for (const std::uint32_t reactor : entry.reactorHandles) {
             if (reactor == 0u) {
-                m_writeError = true;
-                return false;
+                return failDxfWrite();
             }
             const std::uint32_t emitted = m_referenceResolver
                 ? resolveReference(reactor) : remapObjectHandle(reactor);
             if (!m_referenceResolver && emitted == 0u) {
-                m_writeError = true;
-                return false;
+                return failDxfWrite();
             }
             if (emitted != 0u)
                 reactors.push_back(emitted);
@@ -1090,38 +1075,32 @@ bool dxfRW::writeTableEntryAppData(const DRW_TableEntry& entry, bool emitReactor
             ? resolveReference(entry.xDictHandle)
             : remapObjectHandle(entry.xDictHandle);
         if (!m_referenceResolver && emittedXDictionary == 0u) {
-            m_writeError = true;
-            return false;
+            return failDxfWrite();
         }
     }
 
     if (!reactors.empty()) {
         if (!writer->writeString(102, "{ACAD_REACTORS")) {
-            m_writeError = true;
-            return false;
+            return failDxfWrite();
         }
         for (const std::uint32_t reactor : reactors) {
             if (!writer->writeString(330, toHexStr(reactor))) {
-                m_writeError = true;
-                return false;
+                return failDxfWrite();
             }
         }
         if (!writer->writeString(102, "}")) {
-            m_writeError = true;
-            return false;
+            return failDxfWrite();
         }
     }
     if (writeXDictionary && emittedXDictionary != 0u) {
         if (!writer->writeString(102, "{ACAD_XDICTIONARY")
             || !writer->writeString(360, toHexStr(emittedXDictionary))
             || !writer->writeString(102, "}")) {
-            m_writeError = true;
-            return false;
+            return failDxfWrite();
         }
     }
     if (!writeAppData(entry.appData)) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     return true;
 }

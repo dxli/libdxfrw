@@ -423,8 +423,7 @@ bool dxfRW::writeEvaluationGraph(DRW_EvaluationGraph *ent,
         || ent == nullptr || writer == nullptr || recordName == nullptr
         || *recordName == '\0'
         || !canWriteDxfEvaluationGraph(version, *ent)) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
 
     const std::uint32_t emittedHandle = remapObjectHandle(ent->handle);

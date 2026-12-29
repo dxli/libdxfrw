@@ -365,8 +365,7 @@ bool dxfRW::writeAttrib(DRW_Attrib *ent,
             && (!isValidDxfEntityFields(*ent->mtext)
                 || !isSafeDxfMTextContent(ent->mtext->text))))
     {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     // ATTRIB handles are retained with their owning INSERT's minted identity.
     EntityRecordScope scope(*this, ent, true);
@@ -407,8 +406,7 @@ bool dxfRW::writeAttdef(DRW_Attdef *ent,
             && (!isValidDxfEntityFields(*ent->mtext)
                 || !isSafeDxfMTextContent(ent->mtext->text))))
     {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     EntityRecordScope scope(*this, ent);
     writer->writeString(0, "ATTDEF");
@@ -640,8 +638,7 @@ bool dxfRW::writeMLine(DRW_MLine *ent) {
         return false;
     if (version <= DRW::AC1009) return rejectUnsupportedDxfWrite("MLINE");
     if (ent == nullptr || writer == nullptr || !ent->validatePayloadFields()) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     std::uint32_t emittedStyleHandle = 0u;
     if (ent->styleHandle != 0u) {
@@ -724,15 +721,13 @@ bool dxfRW::writeUnderlay(DRW_Underlay *ent) {
         || ent->definitionHandle == DRW::NoHandle
         || ent->clipBoundary.size() > DRW_Underlay::kMaxClipVertices
         || ent->inverseClipBoundary.size() > DRW_Underlay::kMaxClipVertices) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     if (!supportsUnderlayVersion(version, ent->kind))
         return rejectUnsupportedDxfWrite("UNDERLAY version profile");
     if (version <= DRW::AC1021
         && (!ent->inverseClipBoundary.empty() || (ent->flags & 0x10) != 0)) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     const std::uint32_t definitionHandle = m_referenceResolver
         ? resolveReference(ent->definitionHandle)
@@ -965,8 +960,7 @@ bool dxfRW::writeLight(DRW_Light *ent) {
     if (version < DRW::AC1021)
         return rejectUnsupportedDxfWrite("LIGHT");
     if (!preflightDxfWrite() || ent == nullptr) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     if (!ent->validateDxf())
         return rejectDxfWriteWithReason(
@@ -1055,8 +1049,7 @@ bool dxfRW::writeGeoPositionMarker(DRW_GeoPositionMarker *ent) {
     if (version < DRW::AC1027)
         return rejectUnsupportedDxfWrite("GEOPOSITIONMARKER");
     if (ent->m_enableFrameText && ent->mtext == nullptr) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
 
     EntityRecordScope scope(*this, ent);
@@ -1109,8 +1102,7 @@ bool dxfRW::writeSectionObject(DRW_SectionObject *ent) {
     if (ent->m_indicatorColor > std::numeric_limits<std::uint16_t>::max()
         || ent->m_verts.size() > DRW_SectionObject::kMaxVertices
         || ent->m_blVerts.size() > DRW_SectionObject::kMaxVertices) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     const std::uint32_t sectionSettingsHandle =
         ent->m_sectionSettingsHandle == 0u
@@ -1168,8 +1160,7 @@ bool dxfRW::writeMesh(DRW_Mesh *ent) {
         || typeid(*ent) != typeid(DRW_Mesh)
         || ent->eType != DRW::MESH
         || !ent->validateDxfOutput()) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     EntityRecordScope scope(*this, ent);
     writer->writeString(0, recordName);
@@ -1233,8 +1224,7 @@ bool dxfRW::writeShape(DRW_Shape *ent) {
         || !std::isfinite(ent->m_scale) || !std::isfinite(ent->m_rotation)
         || !std::isfinite(ent->m_widthFactor) || !std::isfinite(ent->m_oblique)
         || !std::isfinite(ent->m_thickness) || ent->m_styleName.empty()) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     EntityRecordScope scope(*this, ent);
     writer->writeString(0, "SHAPE");
@@ -1299,8 +1289,7 @@ bool dxfRW::writeOle2Frame(DRW_Ole2Frame *ent) {
     // were decoded from the OLE payload header on read; the payload is replayed
     // verbatim.
     if (!validOlePayload(*ent, DRW_Ole2Frame::kMaxOlePayloadBytes)) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     EntityRecordScope scope(*this, ent);
     writer->writeString(0, "OLE2FRAME");
@@ -1336,8 +1325,7 @@ bool dxfRW::writeOleFrame(DRW_OleFrame *ent) {
     // interoperable DXF payload is the bounded 70/90/310 contract, followed
     // by the historical OLE trailer.
     if (!validOlePayload(*ent, DRW_OleFrame::kMaxOlePayloadBytes)) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     EntityRecordScope scope(*this, ent);
     writer->writeString(0, "OLEFRAME");
@@ -1520,15 +1508,13 @@ bool dxfRW::writeViewport(DRW_Viewport *ent) {
                 || std::find(m_resolvedSunHandles.begin(),
                              m_resolvedSunHandles.end(), ent->m_sunHandle)
                     == m_resolvedSunHandles.end()))) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     // Refuse a target revision when it has no DXF groups for caller-provided
     // viewport state. The previous code silently omitted these fields below,
     // turning an otherwise successful write into data loss.
     if (viewportNeedsNewerDxf(version, ent)) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     const auto emittedLayerReference = [this, &emittedReference](std::uint32_t source) {
         const std::uint32_t planned = remapEntityHandle(source);
@@ -1541,8 +1527,7 @@ bool dxfRW::writeViewport(DRW_Viewport *ent) {
         return failDxfWrite();
     EntityRecordScope scope(*this, ent);
     if (!writer->writeString(0, "VIEWPORT")) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     if (!writeEntity(ent, true))
         return false;
@@ -1857,8 +1842,7 @@ DRW_ImageDef* dxfRW::writeImageRecord(
 
 bool dxfRW::writeMultiLeader(DRW_MLeader *ent){
     if (!preflightEntity(ent) || !ent->validateDxf()) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     if (version < DRW::AC1021)
         return rejectUnsupportedDxfWrite("MULTILEADER");
@@ -1961,8 +1945,7 @@ bool dxfRW::writeMultiLeader(DRW_MLeader *ent){
                 ? "legacy MULTILEADER arrowhead entries have no modern DXF representation"
                 : "DWG default flags cannot be converted to DXF arrowhead indices",
             0, false, ent->handle, ent->handle != DRW::NoHandle);
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     std::map<std::uint32_t, std::uint32_t> emittedReferences;
     const auto remappedReference = [this, &emittedReferences](
@@ -2222,8 +2205,7 @@ bool dxfRW::writeWipeout(DRW_Wipeout *ent) {
         return rejectUnsupportedDxfWrite("WIPEOUT");
     if (ent == nullptr || writer == nullptr || !ent->validatePayloadFields()
         || !isValidDxfRasterAdjustments(*ent) || !ent->hasValidBoundary()) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     // Our pre-R2010 output layout does not emit the inversion flag. Reject
     // rather than silently change the masking area: an output-support policy.

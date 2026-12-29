@@ -126,8 +126,7 @@ bool dxfRW::writeDimensionAssociation(DRW_DimensionAssociation *ent) {
     if (!preflightTableEntry(ent)
         || ent == nullptr || writer == nullptr
         || !canWriteDxfDimensionAssociation(*ent)) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
 
     RecordStateScope state(*this, ent);

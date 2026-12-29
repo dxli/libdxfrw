@@ -921,8 +921,7 @@ bool dxfRW::emitValidatedTableContentGrid(DRW_TableContentObject *ent,
 
 bool dxfRW::writeTableGeometry(DRW_TableGeometry *ent) {
     const auto fail = [this]() {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     };
     if (version < DRW::AC1021 || version > DRW::AC1032
         || !preflightTableEntry(ent) || ent == nullptr
@@ -1039,14 +1038,12 @@ bool dxfRW::writeTableGeometry(DRW_TableGeometry *ent) {
 bool dxfRW::writeDictionaryVar(DRW_DictionaryVar *ent) {
     if (version < DRW::AC1014 || !preflightTableEntry(ent)
         || ent->handle == 0) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     const std::uint32_t handle = remapObjectHandle(ent->handle);
     if (handle == 0 || isDxfFixedOutputHandle(handle)
         || !reserveHandle(handle)) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     RecordStateScope state(*this, ent);
     DxfWriterRecordScope record(*writer);
@@ -1064,14 +1061,12 @@ bool dxfRW::writeDictionaryVar(DRW_DictionaryVar *ent) {
     if (!ent->extData.empty() && !writeExtData(ent->extData))
         return false;
     if (writer->hasWriteError()) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     if (!preflightDxfWrite()
         || !bindDxfWriteSourceObjectHandle(ent->handle, handle)
         || !record.commit()) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     state.commit();
     return true;
@@ -1113,8 +1108,7 @@ bool dxfRW::writeRasterVariables(DRW_RasterVariables *ent) {
     if (!ent->extData.empty() && !writeExtData(ent->extData))
         return false;
     if (writer->hasWriteError()) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     if (!preflightDxfWrite()
         || (sourceHandle != 0u
@@ -1479,36 +1473,31 @@ bool dxfRW::writeSpatialFilter(DRW_SpatialFilter *ent) {
         || ent->parentHandle == 0 || ent->parentHandle == DRW::NoHandle
         || ent->parentHandle > std::numeric_limits<std::uint32_t>::max()
         || !ent->hasValidDxfFields()) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     const std::uint32_t handle = remapObjectHandle(ent->handle);
     if (handle == 0 || isDxfFixedOutputHandle(handle)
         || !reserveHandle(handle)) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
 
     RecordStateScope state(*this, ent);
     DxfWriterRecordScope record(*writer);
     const auto writeString = [this](int code, const std::string& value) {
         if (!writer->writeString(code, value)) {
-            m_writeError = true;
-            return false;
+            return failDxfWrite();
         }
         return true;
     };
     const auto writeInt16 = [this](int code, int value) {
         if (!writer->writeInt16(code, value)) {
-            m_writeError = true;
-            return false;
+            return failDxfWrite();
         }
         return true;
     };
     const auto writeDouble = [this](int code, double value) {
         if (!writer->writeDouble(code, value)) {
-            m_writeError = true;
-            return false;
+            return failDxfWrite();
         }
         return true;
     };
@@ -1557,8 +1546,7 @@ bool dxfRW::writeSpatialFilter(DRW_SpatialFilter *ent) {
     if (!preflightDxfWrite()
         || !bindDxfWriteSourceObjectHandle(ent->handle, handle)
         || !record.commit()) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     state.commit();
     return true;

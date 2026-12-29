@@ -193,15 +193,13 @@ bool dxfRW::writeRawDxfSection(const DRW_RawDxfSection &section) {
         || dxfKeywordEquals(section.m_name, "OBJECTS")
         || (section.m_version != DRW::UNKNOWNV
             && section.m_version != version)) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     std::size_t retainedBytes = 0u;
     if (!estimateRawDxfSectionRetainedBytes(
             section, DRW::kMaxDxfRawSectionsRetainedBytes,
             retainedBytes)) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     const DxfClassifierProfile profile = writer->classifierProfile();
     // ACDSDATA owner remapping is represented as a tiny output overlay. Keep
@@ -211,13 +209,11 @@ bool dxfRW::writeRawDxfSection(const DRW_RawDxfSection &section) {
     if (!validateRawDxfGroups(section.m_groups, section.m_rawValues,
                               section.m_hasRawValues, binFile,
                               /*allowRecordBoundaries=*/true, profile)) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     if (dxfKeywordEquals(section.m_name, "THUMBNAILIMAGE")
         && !validThumbnailSection(section, binFile)) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     if (!collectAcdsAsmDataOwnerHandleOverrides(section, stringOverrides))
         return false;
@@ -234,12 +230,10 @@ bool dxfRW::writeRawDxfSection(const DRW_RawDxfSection &section) {
                               /*sortEntsTableRecord=*/false,
                               &stringOverrides)
         || !writer->writeString(0, "ENDSEC")) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     if (!preflightDxfWrite() || !record.commit()) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     return true;
 }
@@ -594,8 +588,7 @@ bool dxfRW::writePlotSettings(DRW_PlotSettings *ent) {
         && !bindDxfWriteSourceObjectHandle(sourceHandle, handle))
         return false;
     if (!record.commit()) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     state.commit();
     return true;
@@ -650,8 +643,7 @@ void dxfRW::writePlotSettingsFields(const DRW_PlotSettings* ent) {
 
 bool dxfRW::writeLayout(DRW_Layout *ent) {
     if (version < DRW::AC1015 || !preflightTableEntry(ent)) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     if (ent->orthoViewType < 0 || ent->orthoViewType > 6
         || (ent->orthoViewType == 0 && ent->baseUcsHandle.ref != 0))
@@ -661,8 +653,7 @@ bool dxfRW::writeLayout(DRW_Layout *ent) {
         return failDxfWrite();
     if (ent->tabOrder < std::numeric_limits<std::int16_t>::min()
         || ent->tabOrder > std::numeric_limits<std::uint16_t>::max()) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     const auto emittedReference = [this](std::uint32_t source) {
         if (source == 0u)
@@ -758,16 +749,14 @@ bool dxfRW::writeLayout(DRW_Layout *ent) {
     if (!ent->extData.empty() && !writeExtData(ent->extData))
         return false;
     if (writer->hasWriteError()) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     if (ent->handle != 0u
         && !bindDxfWriteSourceObjectHandle(
             static_cast<std::uint32_t>(ent->handle), handle))
         return false;
     if (!record.commit()) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     state.commit();
     return true;
@@ -870,8 +859,7 @@ bool dxfRW::writeDictionary(DRW_Dictionary *ent) {
         return false;
     if (handle == 0 || isDxfFixedOutputHandle(handle)
         || !reserveHandle(handle)) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     RecordStateScope state(*this, ent);
     DxfWriterRecordScope record(*writer);
@@ -881,8 +869,7 @@ bool dxfRW::writeDictionary(DRW_Dictionary *ent) {
     if (!preflightDxfWrite()
         || !bindDxfWriteSourceObjectHandle(ent->handle, handle)
         || !record.commit()) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     state.commit();
     return true;
@@ -906,8 +893,7 @@ bool dxfRW::writeDictionaryWithDefault(DRW_DictionaryWithDefault *ent) {
                  && ent->isDwgPayloadValid(version)))
         || (ent->parentHandle != 0
             && remapObjectHandle(static_cast<std::uint32_t>(ent->parentHandle)) == 0)) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
 
     const bool completeDwgPayload = ent->hasCompleteDwgEntries()
@@ -916,20 +902,17 @@ bool dxfRW::writeDictionaryWithDefault(DRW_DictionaryWithDefault *ent) {
         DxfDictionaryEntryAdmission entries;
         for (const auto& entry : ent->m_entries) {
             if (entry.m_name.empty() || !isSafeDxfRecordText(entry.m_name)) {
-                m_writeError = true;
-                return false;
+                return failDxfWrite();
             }
             const std::uint32_t child = remapObjectHandle(entry.m_handle);
             // DXF group 350 is an object handle, not a nullable DWG handle
             // reference; reject remaps that erase a complete parsed edge.
             if (child == 0 || !entries.accept(entry.m_name, child)) {
-                m_writeError = true;
-                return false;
+                return failDxfWrite();
             }
         }
     } catch (...) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
 
     const std::uint32_t handle = remapObjectHandle(ent->handle);
@@ -937,8 +920,7 @@ bool dxfRW::writeDictionaryWithDefault(DRW_DictionaryWithDefault *ent) {
         remapObjectHandle(ent->m_defaultEntryHandle);
     if (handle == 0 || isDxfFixedOutputHandle(handle)
         || defaultHandle == 0 || !reserveHandle(handle)) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
 
     const bool selectedCallerPlot = m_dxfCallerPlotDictionaryTarget != 0u
@@ -1008,8 +990,7 @@ bool dxfRW::writeDictionaryWithDefault(DRW_DictionaryWithDefault *ent) {
     if (!preflightDxfWrite()
         || !bindDxfWriteSourceObjectHandle(ent->handle, handle)
         || !record.commit()) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     state.commit();
     if (selectedCallerPlot) {
@@ -1033,14 +1014,12 @@ bool dxfRW::writeAcDbPlaceholder(DRW_AcDbPlaceholder *ent) {
         || ent->handle == 0 || ent->parentHandle == 0
         || remapObjectHandle(static_cast<std::uint32_t>(ent->parentHandle)) == 0
         || ent->xDictHandle != 0 || !ent->extData.empty()) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     const std::uint32_t handle = remapObjectHandle(ent->handle);
     if (handle == 0 || isDxfFixedOutputHandle(handle)
         || !reserveHandle(handle)) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
 
     const bool selectedCallerPlot = m_dxfCallerPlotPlaceholderTarget != 0u
@@ -1073,8 +1052,7 @@ bool dxfRW::writeAcDbPlaceholder(DRW_AcDbPlaceholder *ent) {
     if (!preflightDxfWrite()
         || !bindDxfWriteSourceObjectHandle(ent->handle, handle)
         || !record.commit()) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     state.commit();
     if (selectedCallerPlot) {
@@ -1121,15 +1099,13 @@ bool dxfRW::writeXRecordInternal(
         recordOperationDiagnostic(DRW::OperationPhase::Validation,
             DRW::OperationCause::ValidationFailure, "xrecord-coordinate-order",
             "inexact DXF coordinate tuples require raw replay or explicit reconstruction");
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     if (ent != nullptr && version == DRW::AC1014 && ent->m_cloning != 0) {
         recordOperationDiagnostic(DRW::OperationPhase::Validation,
             DRW::OperationCause::ValidationFailure, "xrecord-cloning-target-version",
             "R14 XRECORD has no cloning header; a nonzero cloning value requires a later DXF target");
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     if (version < DRW::AC1014 || !preflightTableEntry(ent)
         || ent->handle == 0 || ent->m_rawDataValid
@@ -1143,8 +1119,7 @@ bool dxfRW::writeXRecordInternal(
                        ent->m_handleValues.cend(), [](const auto& value) {
                            return value.first == 0;
                        })) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
 
     const std::vector<DRW_Variant>& values = ent->m_dataEntries.empty()
@@ -1188,8 +1163,7 @@ bool dxfRW::writeXRecordInternal(
                 DRW::OperationCause::ValidationFailure,
                 "xrecord-dwg-compatibility-value-kind",
                 "the AC1021+ DWG XRECORD compatibility profile requires Int16 group 1070 and Int32 group 1071");
-            m_writeError = true;
-            return false;
+            return failDxfWrite();
         }
         if (value.code() >= 280 && value.code() <= 289
             && (value.type() != DRW_Variant::INTEGER
@@ -1198,8 +1172,7 @@ bool dxfRW::writeXRecordInternal(
                 DRW::OperationCause::ValidationFailure,
                 "xrecord-byte-value",
                 "XRECORD byte values for groups 280-289 must be in 0..255");
-            m_writeError = true;
-            return false;
+            return failDxfWrite();
         }
         // Binary DXF does not encode whether a 16-bit payload is signed.
         // Our typed reader returns it as int16_t, so accepting a larger
@@ -1212,8 +1185,7 @@ bool dxfRW::writeXRecordInternal(
                 value.code() == 1070 ? "xrecord-1070-binary-numeric-loss"
                                      : "xrecord-int16-binary-numeric-loss",
                 "a positive Int16 value above 32767 cannot survive typed Binary DXF readback");
-            m_writeError = true;
-            return false;
+            return failDxfWrite();
         }
         if (isDxfXRecordLayerStateCompatibilityCode(value.code())
             && allowLayerStateGroup370
@@ -1224,8 +1196,7 @@ bool dxfRW::writeXRecordInternal(
                 DRW::OperationCause::ValidationFailure,
                 "xrecord-layerstate-compatibility-value-kind",
             "the source-bound LayerStates XRECORD compatibility profile requires an Int16 group 370 value");
-            m_writeError = true;
-            return false;
+            return failDxfWrite();
         }
         if (isDxfXRecordAdskMaterialCompatibilityCode(value.code())
             && allowAdskMaterialCompatibility
@@ -1236,8 +1207,7 @@ bool dxfRW::writeXRecordInternal(
                 DRW::OperationCause::ValidationFailure,
                 "xrecord-adsk-material-compatibility-value-kind",
                 "the source-bound AC1024 ADVMATERIAL profile requires finite Double groups 460-464");
-            m_writeError = true;
-            return false;
+            return failDxfWrite();
         }
         if (isDxfXRecordAdskMaterialWideCompatibilityCode(value.code())
             && allowAdskMaterialWideCompatibility
@@ -1251,8 +1221,7 @@ bool dxfRW::writeXRecordInternal(
                 DRW::OperationCause::ValidationFailure,
                 "xrecord-adsk-material-wide-compatibility-value-kind",
                 "the source-bound AC1024 DIFFUSE/BUMP profile requires Int32 group 420 and finite Double group 469");
-            m_writeError = true;
-            return false;
+            return failDxfWrite();
         }
         // A typed Boolean must survive export and reimport unchanged.  The
         // low-level writeBool API accepts any truthy integer, so reject
@@ -1263,8 +1232,7 @@ bool dxfRW::writeXRecordInternal(
             recordOperationDiagnostic(DRW::OperationPhase::Validation,
                 DRW::OperationCause::ValidationFailure, "xrecord-boolean-value",
                 "XRECORD Boolean values must be 0 or 1 to preserve their typed value");
-            m_writeError = true;
-            return false;
+            return failDxfWrite();
         }
         if (value.type() == DRW_Variant::COORD
             && !isDxfXRecordPointBaseCode(value.code())) {
@@ -1272,8 +1240,7 @@ bool dxfRW::writeXRecordInternal(
                 DRW::OperationCause::ValidationFailure,
                 "xrecord-dxf-value-domain",
                 "typed XRECORD COORD values must start at a complete point X group");
-            m_writeError = true;
-            return false;
+            return failDxfWrite();
         }
     }
     if (ent->m_dataEntries.empty()) {
@@ -1285,8 +1252,7 @@ bool dxfRW::writeXRecordInternal(
     const std::uint32_t handle = remapObjectHandle(ent->handle);
     if (handle == 0 || isDxfFixedOutputHandle(handle)
         || !reserveHandle(handle)) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     RecordStateScope state(*this, ent);
     DxfWriterRecordScope record(*writer);
@@ -1412,15 +1378,13 @@ bool dxfRW::writeXRecordInternal(
 
     for (const DRW_Variant& value : values) {
         if (!emitValue(value)) {
-            m_writeError = true;
-            return false;
+            return failDxfWrite();
         }
     }
     if (ent->m_dataEntries.empty()) {
         for (const auto& handleValue : ent->m_handleValues) {
             if (!emitHandle(handleValue.first, handleValue.second)) {
-                m_writeError = true;
-                return false;
+                return failDxfWrite();
             }
         }
     }
@@ -1429,8 +1393,7 @@ bool dxfRW::writeXRecordInternal(
     if (!preflightDxfWrite()
         || !bindDxfWriteSourceObjectHandle(ent->handle, handle)
         || !record.commit()) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     state.commit();
     return true;
@@ -1471,8 +1434,7 @@ bool dxfRW::writeSun(DRW_Sun *ent) {
     if (sourceHandle != 0u
         && (handle == 0u || handle == DRW::NoHandle
             || isDxfFixedOutputHandle(handle))) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
 
     RecordStateScope state(*this, ent);
@@ -1481,8 +1443,7 @@ bool dxfRW::writeSun(DRW_Sun *ent) {
         if (!allocateDxfHandle(handle))
             return false;
     } else if (!reserveHandle(handle)) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
 
     if (!writer->writeString(0, "SUN")
@@ -1510,8 +1471,7 @@ bool dxfRW::writeSun(DRW_Sun *ent) {
         || (sourceHandle != 0u
             && !bindDxfWriteSourceObjectHandle(sourceHandle, handle))
         || !record.commit()) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     state.commit();
     return true;
@@ -1523,14 +1483,12 @@ bool dxfRW::writeScale(DRW_Scale *ent) {
         || !std::isfinite(ent->paperUnits) || ent->paperUnits <= 0.0
         || !std::isfinite(ent->drawingUnits) || ent->drawingUnits <= 0.0
         || !preflightTableEntry(ent) || ent->handle == 0) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     const std::uint32_t handle = remapObjectHandle(ent->handle);
     if (handle == 0 || isDxfFixedOutputHandle(handle)
         || !reserveHandle(handle)) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     RecordStateScope state(*this, ent);
     DxfWriterRecordScope record(*writer);
@@ -1548,14 +1506,12 @@ bool dxfRW::writeScale(DRW_Scale *ent) {
     if (!ent->extData.empty() && !writeExtData(ent->extData))
         return false;
     if (writer->hasWriteError()) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     if (!preflightDxfWrite()
         || !bindDxfWriteSourceObjectHandle(ent->handle, handle)
         || !record.commit()) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     state.commit();
     return true;

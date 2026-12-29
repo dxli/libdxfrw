@@ -454,8 +454,7 @@ bool dxfRW::writeField(DRW_Field *ent) {
     if (!preflightDxfWrite())
         return false;
     if (ent == nullptr || writer == nullptr) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     // A representability refusal happens before record emission. Keep the
     // writer usable so callers can correct the FIELD and retry.
@@ -599,8 +598,7 @@ bool dxfRW::writeFieldList(DRW_FieldList *ent) {
     if (!preflightTableEntry(ent))
         return false;
     if (ent == nullptr || writer == nullptr || !canWriteDxfFieldList(*ent)) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     const auto remapFieldReference = [this](std::uint32_t source) {
         return m_referenceResolver ? resolveReference(source)
@@ -972,8 +970,7 @@ bool dxfRW::writeMaterial(DRW_Material *ent) {
     const std::uint32_t handle = remapObjectHandle(ent->handle);
     if (handle == 0 || handle == DRW::NoHandle
         || isDxfFixedOutputHandle(handle) || !reserveHandle(handle)) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     RecordStateScope state(*this, ent);
     DxfWriterRecordScope record(*writer);
@@ -987,8 +984,7 @@ bool dxfRW::writeMaterial(DRW_Material *ent) {
     if (!preflightDxfWrite()
         || !bindDxfWriteSourceObjectHandle(ent->handle, handle)
         || !record.commit()) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     state.commit();
     return true;

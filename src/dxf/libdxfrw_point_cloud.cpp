@@ -39,8 +39,7 @@ bool dxfRW::writePointCloud(DRW_PointCloud *ent){
                std::numeric_limits<std::int32_t>::max())
         || ent->showIntensity || ent->showClipping
         || ent->clippingCount != 0 || !ent->clippings.empty()) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     // These fields are emitted only by the later POINTCLOUD DXF profile.
     if (version <= DRW::AC1024
@@ -50,8 +49,7 @@ bool dxfRW::writePointCloud(DRW_PointCloud *ent){
             || ent->intensityStyle.maxIntensity != 0.0
             || ent->intensityStyle.lowThreshold != 0.0
             || ent->intensityStyle.highThreshold != 0.0)) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     if (!finiteCoord(ent->origin) || !finiteCoord(ent->extentsMin)
         || !finiteCoord(ent->extentsMax) || !finiteCoord(ent->ucsOrigin)
@@ -63,8 +61,7 @@ bool dxfRW::writePointCloud(DRW_PointCloud *ent){
         || !std::isfinite(ent->intensityStyle.highThreshold)
         || ent->intensityScheme < 0
         || ent->intensityScheme > std::numeric_limits<std::uint16_t>::max()) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     const auto emittedReference = [this](std::uint32_t source) {
         if (source == 0u)
@@ -148,8 +145,7 @@ bool dxfRW::writePointCloudEx(DRW_PointCloudEx *ent){
         || ent->croppings.size() != static_cast<std::size_t>(ent->croppingCount)
         || (ent->croppingCount != 0
             && (ent->unknownInt0 != 0 || ent->unknownInt1 != 0))) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     if (!finiteCoord(ent->extentsMin) || !finiteCoord(ent->extentsMax)
         || !finiteCoord(ent->ucsOrigin) || !finiteCoord(ent->ucsXDirection)
@@ -160,8 +156,7 @@ bool dxfRW::writePointCloudEx(DRW_PointCloudEx *ent){
         || !fitsUint16(ent->stylizationType)
         || !fitsUint16(ent->intensityOutOfRangeBehavior)
         || !fitsUint16(ent->elevationOutOfRangeBehavior)) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     for (const DRW_PointCloudExCropping& cropping : ent->croppings) {
         if (cropping.type < 0 || cropping.type > 0xffff
@@ -171,13 +166,11 @@ bool dxfRW::writePointCloudEx(DRW_PointCloudEx *ent){
             || !finiteCoord(cropping.cropPlane)
             || !finiteCoord(cropping.cropXDirection)
             || !finiteCoord(cropping.cropYDirection)) {
-            m_writeError = true;
-            return false;
+            return failDxfWrite();
         }
         for (const DRW_Coord& point : cropping.points) {
             if (!finiteCoord(point)) {
-                m_writeError = true;
-                return false;
+                return failDxfWrite();
             }
         }
     }
@@ -196,8 +189,7 @@ bool dxfRW::writePointCloudEx(DRW_PointCloudEx *ent){
     // as handle zero would leave an unusable entity in the drawing.
     if (ent->definitionHandle == 0u || ent->reactorHandle == 0u
         || definitionHandle == 0u || reactorHandle == 0u) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     EntityRecordScope scope(*this, ent);
     writer->writeString(0, "POINTCLOUDEX");
@@ -296,14 +288,12 @@ bool dxfRW::writePointCloudDef(DRW_PointCloudDef *ent) {
         subclassName = "AcDbPointCloudDefReactorEx";
         break;
     default:
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     if (ent->m_classVersion < 0
         || ent->m_classVersion > DRW_PointCloudDef::kMaxClassVersion
         || ent->m_pointCount > DRW_PointCloudDef::kMaxPointCount) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
 
     const std::uint32_t sourceHandle = ent->handle;
@@ -348,8 +338,7 @@ bool dxfRW::writeNavisworksModelDef(DRW_NavisworksModelDef *ent) {
         return rejectUnsupportedDxfWrite("NAVISWORKSMODELDEF");
     if (ent->m_flags < 0 || ent->m_flags > DRW_NavisworksModelDef::kMaxFlags
         || ent->m_path.size() > DRW_NavisworksModelDef::kMaxPathLength) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     const std::uint32_t sourceHandle = ent->handle;
     std::uint32_t emittedHandle = sourceHandle == 0u
@@ -394,8 +383,7 @@ bool dxfRW::writePointCloudColorMap(DRW_PointCloudColorMap *ent) {
         || ent->m_classificationColorRampCount
                != ent->m_classificationColorRamps.size())
     {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     const auto validScheme = [](const UTF8STRING& scheme) {
         return scheme.size() <= DRW_PointCloudColorMap::kMaxColorSchemeLength;
@@ -403,8 +391,7 @@ bool dxfRW::writePointCloudColorMap(DRW_PointCloudColorMap *ent) {
     if (!validScheme(ent->m_defaultIntensityColorScheme)
         || !validScheme(ent->m_defaultElevationColorScheme)
         || !validScheme(ent->m_defaultClassificationColorScheme)) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
 
     const std::uint32_t sourceHandle = ent->handle;
@@ -433,15 +420,13 @@ bool dxfRW::writePointCloudColorMap(DRW_PointCloudColorMap *ent) {
                 || ramp.m_rampCount < ramp.m_colorSchemes.size()
                 || ramp.m_rampCount > DRW_PointCloudColorMap::kMaxColorsPerRamp)
             {
-                m_writeError = true;
-                return false;
+                return failDxfWrite();
             }
             writer->writeInt32(91, static_cast<std::int32_t>(ramp.m_rampCount));
             writer->writeInt32(90, ramp.m_classVersion);
             for (const UTF8STRING& scheme : ramp.m_colorSchemes) {
                 if (!validScheme(scheme)) {
-                    m_writeError = true;
-                    return false;
+                    return failDxfWrite();
                 }
                 writer->writeUtf8String(1, scheme);
             }
@@ -468,8 +453,7 @@ bool dxfRW::writeNavisworksModel(DRW_NavisworksModel *ent) {
     if (!std::isfinite(ent->unitFactor)
         || !std::all_of(ent->transform.begin(), ent->transform.end(),
                         [](double value) { return std::isfinite(value); })) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     std::uint32_t definitionHandle = 0u;
     if (ent->definitionHandle != 0u) {

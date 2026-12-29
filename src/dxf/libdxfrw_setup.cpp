@@ -290,8 +290,7 @@ bool dxfRW::materializeImageDefinitionPlan() noexcept {
                                                 m_plannedImageDictionaryHandle);
         }
     } catch (...) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     return true;
 }
@@ -438,8 +437,7 @@ bool dxfRW::setGeneratedDictionarySourceRecords(
         return false;
     if ((m_dxfWriteAttemptActive && m_dxfGroupPlanFrozen)
         || (writer != nullptr && (images || m_generatedImageDictionarySource))) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     if (maxRetainedBytes > DRW::kMaxDxfBinaryPayloadBytes || (!nod && (groups || images)))
         return false;
@@ -565,8 +563,7 @@ bool dxfRW::setFixedSpaceBlockEndCarriers(
     if (!preflightDxfSetup() || writer != nullptr
         || (modelSpaceFooter != nullptr && !modelSpaceFooter->getIsEnd())
         || (paperSpaceFooter != nullptr && !paperSpaceFooter->getIsEnd())) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     std::unique_ptr<DRW_Block> modelCopy;
     std::unique_ptr<DRW_Block> paperCopy;
@@ -576,8 +573,7 @@ bool dxfRW::setFixedSpaceBlockEndCarriers(
         if (paperSpaceFooter != nullptr)
             paperCopy.reset(new DRW_Block(*paperSpaceFooter));
     } catch (...) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     m_fixedModelSpaceBlockEnd = std::move(modelCopy);
     m_fixedPaperSpaceBlockEnd = std::move(paperCopy);
@@ -590,8 +586,7 @@ bool dxfRW::setFixedSpaceBlockBeginCarriers(
     if (!preflightDxfSetup() || writer != nullptr
         || (modelSpaceBlock != nullptr && modelSpaceBlock->getIsEnd())
         || (paperSpaceBlock != nullptr && paperSpaceBlock->getIsEnd())) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     std::unique_ptr<DRW_Block> modelCopy;
     std::unique_ptr<DRW_Block> paperCopy;
@@ -601,8 +596,7 @@ bool dxfRW::setFixedSpaceBlockBeginCarriers(
         if (paperSpaceBlock != nullptr)
             paperCopy.reset(new DRW_Block(*paperSpaceBlock));
     } catch (...) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     m_fixedModelSpaceBlockBegin = std::move(modelCopy);
     m_fixedPaperSpaceBlockBegin = std::move(paperCopy);
@@ -1132,8 +1126,7 @@ bool dxfRW::adoptGroupsForWrite(std::list<DRW_Group>& groups) {
     if (!preflightDxfSetup())
         return false;
     if (m_dxfWriteAttemptActive && m_dxfGroupPlanFrozen) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     std::size_t estimate = 0u;
     std::size_t itemCount = 0u;
@@ -1333,8 +1326,7 @@ bool dxfRW::preflightRawDxfSections() noexcept {
             m_rawDxfSections, DRW::kMaxDxfRawSections,
             DRW::kMaxDxfRawSectionGroups,
             DRW::kMaxDxfRawSectionsRetainedBytes, estimate)) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     return true;
 }

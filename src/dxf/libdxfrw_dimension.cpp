@@ -167,14 +167,12 @@ bool dxfRW::preflightDimensionPictureBlock(
                         key, dimension->handle);
                 if (!inserted.second) {
                     m_dxfWriteMutations.resize(mutationCheckpoint);
-                    m_writeError = true;
-                    return false;
+                    return failDxfWrite();
                 }
             } catch (...) {
                 m_pendingDxfDimensionPictureBlocks.erase(key);
                 m_dxfWriteMutations.resize(mutationCheckpoint);
-                m_writeError = true;
-                return false;
+                return failDxfWrite();
             }
         }
         return true;
@@ -248,13 +246,11 @@ bool dxfRW::preflightInsertTargetBody(const DRW_Insert *insert) {
 
     std::string emittedName;
     if (!resolveInsertBlockRecordName(*insert, emittedName)) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     const std::string key = dxfSymbolNameKey(emittedName);
     if (key.empty()) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
 
     if (m_dxfBlockSectionActive) {
@@ -273,14 +269,12 @@ bool dxfRW::preflightInsertTargetBody(const DRW_Insert *insert) {
                 key, insert->handle);
             if (!inserted.second) {
                 m_dxfWriteMutations.resize(mutationCheckpoint);
-                m_writeError = true;
-                return false;
+                return failDxfWrite();
             }
         } catch (...) {
             m_pendingDxfInsertBodyTargets.erase(key);
             m_dxfWriteMutations.resize(mutationCheckpoint);
-            m_writeError = true;
-            return false;
+            return failDxfWrite();
         }
         return true;
     }
@@ -304,8 +298,7 @@ bool dxfRW::preflightInsertTargetBody(const DRW_Insert *insert) {
 bool dxfRW::recordEmittedDxfBlockBody(const std::string& name) {
     const std::string key = dxfSymbolNameKey(name);
     if (key.empty() || m_emittedDxfBlockBodyNames.count(key) != 0) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     const std::size_t mutationCheckpoint = m_dxfWriteMutations.size();
     try {
@@ -317,14 +310,12 @@ bool dxfRW::recordEmittedDxfBlockBody(const std::string& name) {
         const auto inserted = m_emittedDxfBlockBodyNames.insert(key);
         if (!inserted.second) {
             m_dxfWriteMutations.resize(mutationCheckpoint);
-            m_writeError = true;
-            return false;
+            return failDxfWrite();
         }
     } catch (...) {
         m_emittedDxfBlockBodyNames.erase(key);
         m_dxfWriteMutations.resize(mutationCheckpoint);
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     return true;
 }
@@ -335,8 +326,7 @@ bool dxfRW::recordEmittedDxfDimStyleName(const std::string& name) {
 
     const std::string key = dxfSymbolNameKey(name);
     if (key.empty() || m_emittedDxfDimStyleNames.count(key) != 0) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     const std::size_t mutationCheckpoint = m_dxfWriteMutations.size();
     try {
@@ -348,14 +338,12 @@ bool dxfRW::recordEmittedDxfDimStyleName(const std::string& name) {
         const auto inserted = m_emittedDxfDimStyleNames.insert(key);
         if (!inserted.second) {
             m_dxfWriteMutations.resize(mutationCheckpoint);
-            m_writeError = true;
-            return false;
+            return failDxfWrite();
         }
     } catch (...) {
         m_emittedDxfDimStyleNames.erase(key);
         m_dxfWriteMutations.resize(mutationCheckpoint);
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     return true;
 }
@@ -366,8 +354,7 @@ bool dxfRW::recordSourceLinetypeTarget(std::uint32_t sourceHandle,
     if (sourceHandle == 0 || sourceHandle == DRW::NoHandle)
         return true;
     if (name.empty() || emittedHandle == 0) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     const auto existing = m_sourceLinetypeTargetsByHandle.find(sourceHandle);
     if (existing != m_sourceLinetypeTargetsByHandle.end()) {
@@ -389,14 +376,12 @@ bool dxfRW::recordSourceLinetypeTarget(std::uint32_t sourceHandle,
             sourceHandle, SourceLinetypeTarget{name, emittedHandle});
         if (!inserted.second) {
             m_dxfWriteMutations.resize(mutationCheckpoint);
-            m_writeError = true;
-            return false;
+            return failDxfWrite();
         }
     } catch (...) {
         m_sourceLinetypeTargetsByHandle.erase(sourceHandle);
         m_dxfWriteMutations.resize(mutationCheckpoint);
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     return true;
 }
@@ -407,8 +392,7 @@ bool dxfRW::recordPendingDxfDimstyleBlockResource(
         return true;
     const std::string key = dxfSymbolNameKey(name);
     if (key.empty()) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     if (m_pendingDxfDimstyleBlockResources.count(key) != 0)
         return true;
@@ -424,14 +408,12 @@ bool dxfRW::recordPendingDxfDimstyleBlockResource(
             key, sourceDimstyleHandle);
         if (!inserted.second) {
             m_dxfWriteMutations.resize(mutationCheckpoint);
-            m_writeError = true;
-            return false;
+            return failDxfWrite();
         }
     } catch (...) {
         m_pendingDxfDimstyleBlockResources.erase(key);
         m_dxfWriteMutations.resize(mutationCheckpoint);
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     return true;
 }
@@ -728,8 +710,7 @@ bool dxfRW::writeInsert(DRW_Insert *ent){
         || ent->attlist.size() > dwgSafety::MaxOwnedObjectCount
         || hasUnsupportedDxfAttributes(*ent))
     {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     // This writer omits per-entity linetype scale and visibility in R12.
     // Refuse before writing the INSERT or any of its attribute sequence.
@@ -824,8 +805,7 @@ bool dxfRW::writeInsert(DRW_Insert *ent){
             return false;
     }
     if (!preflightDxfWrite() || !record.commit()) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     // A standalone compound writer preserves its minted caller handles for
     // the caller's child-owner links. During dxfRW::write, keep callback-owned

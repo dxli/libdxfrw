@@ -827,12 +827,10 @@ bool writeLoftedFields(dxfWriter* writer, const DRW_LoftedSurface& s) {
 
 bool dxfRW::writeSurface(DRW_Surface *ent){
     if (ent == nullptr) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     const auto fail = [this]() {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     };
     if (version <= DRW::AC1018)
         return rejectUnsupportedDxfWrite("SURFACE");
@@ -1001,8 +999,7 @@ bool dxfRW::writeModelerGeometry(DRW_ModelerGeometry *ent) {
         return rejectUnsupportedDxfWrite("3DSOLID/REGION/BODY");
     if (ent->m_hasDxfModelerUid
         && !isSafeDxfRecordText(ent->m_dxfModelerUid)) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     const bool writeSatV1 = hasQualifiedSatV1Payload(*ent, version);
     const bool writeAc1021InlineSab21200 =
@@ -1179,28 +1176,23 @@ bool dxfRW::writeBlockRecord(
     if (m_dxfFixedPaperContentActive)
         return failDxfWrite();
     if (version <= DRW::AC1009 && !extData.empty()) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     if (version > DRW::AC1009
         && previewData.size() > DRW::kMaxDxfBinaryPayloadBytes) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     if (version <= DRW::AC1014 && !insertHandles.empty()) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     if (insertHandles.size() > DRW::kMaxDxfBlockRecordInsertHandles) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     std::set<std::uint32_t> uniqueInsertHandles;
     for (const std::uint32_t insertHandle : insertHandles) {
         if (insertHandle == DRW::NoHandle
             || !uniqueInsertHandles.insert(insertHandle).second) {
-            m_writeError = true;
-            return false;
+            return failDxfWrite();
         }
     }
     if (!preflightDxfXdataAppIds(extData))
@@ -1208,8 +1200,7 @@ bool dxfRW::writeBlockRecord(
     if (version > DRW::AC1009) {
         const std::string key = dxfSymbolNameKey(name);
         if (writer == nullptr || key.empty() || blockMap.count(key) != 0) {
-            m_writeError = true;
-            return false;
+            return failDxfWrite();
         }
         RecordStateScope state(*this);
         PendingDxfBlockRecord record;
@@ -1236,15 +1227,13 @@ bool dxfRW::writeBlockRecord(
             record.extData.reserve(extData.size());
             for (const DRW_Variant* value : extData) {
                 if (value == nullptr) {
-                    m_writeError = true;
-                    return false;
+                    return failDxfWrite();
                 }
                 record.extData.push_back(
                     std::make_shared<DRW_Variant>(*value));
             }
         } catch (...) {
-            m_writeError = true;
-            return false;
+            return failDxfWrite();
         }
         try {
             std::uint32_t blockHandle = 0;
@@ -1265,8 +1254,7 @@ bool dxfRW::writeBlockRecord(
             m_handleAllocator->reserveForWrite(blockHandle);  // BLOCK
             m_handleAllocator->reserveForWrite(endBlockHandle);  // ENDBLK
         } catch (...) {
-            m_writeError = true;
-            return false;
+            return failDxfWrite();
         }
 
         if (m_collectingBlockRecords) {
@@ -1281,8 +1269,7 @@ bool dxfRW::writeBlockRecord(
                 const auto inserted = blockMap.emplace(key, record.handle);
                 if (!inserted.second) {
                     m_dxfWriteMutations.resize(mutationCheckpoint);
-                    m_writeError = true;
-                    return false;
+                    return failDxfWrite();
                 }
                 m_pendingBlockRecords.push_back(std::move(record));
             } catch (...) {
@@ -1291,8 +1278,7 @@ bool dxfRW::writeBlockRecord(
                     && m_pendingBlockRecords.back().handle == recordHandle)
                     m_pendingBlockRecords.pop_back();
                 m_dxfWriteMutations.resize(mutationCheckpoint);
-                m_writeError = true;
-                return false;
+                return failDxfWrite();
             }
             state.commit();
             return true;
@@ -1305,18 +1291,15 @@ bool dxfRW::writeBlockRecord(
             const auto inserted = blockMap.emplace(key, record.handle);
             if (!inserted.second) {
                 m_dxfWriteMutations.resize(mutationCheckpoint);
-                m_writeError = true;
-                return false;
+                return failDxfWrite();
             }
         } catch (...) {
-            m_writeError = true;
-            return false;
+            return failDxfWrite();
         }
         if (!emitBlockRecord(record) || writer->hasWriteError())
             return false;
         if (!preflightDxfWrite() || !bytes.commit()) {
-            m_writeError = true;
-            return false;
+            return failDxfWrite();
         }
         state.commit();
         return true;
@@ -1340,16 +1323,13 @@ bool dxfRW::preflightDxfXdataAppIds(
                 DRW::OperationCause::ValidationFailure,
                 "xdata-group-structure",
                 "XDATA must have unique APPID groups and balanced controls");
-            m_writeError = true;
-            return false;
+            return failDxfWrite();
         }
         if (!insertDxfXdataAppIdsAtomically(m_requiredDxfXdataAppIds, appIds)) {
-            m_writeError = true;
-            return false;
+            return failDxfWrite();
         }
     } catch (...) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     return true;
 }
@@ -1363,8 +1343,7 @@ bool dxfRW::validateDxfXdataAppIdRegistrations() {
             DRW::OperationCause::ValidationFailure,
             "xdata-appid-unregistered",
             "XDATA references an APPID not emitted in the APPID table");
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     return true;
 }
@@ -1372,8 +1351,7 @@ bool dxfRW::validateDxfXdataAppIdRegistrations() {
 bool dxfRW::emitBlockRecord(const PendingDxfBlockRecord& record) {
     if (!preflightDxfWrite() || version <= DRW::AC1009 || record.handle == 0
         || record.name.empty()) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     writer->writeString(0, "BLOCK_RECORD");
     writer->writeString(5, toHexStr(record.handle));
@@ -1424,8 +1402,7 @@ bool dxfRW::emitBlockRecord(const PendingDxfBlockRecord& record) {
 
 bool dxfRW::completeCurrentDxfBlockBody() {
     if (m_currentDxfBlockName.empty()) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     const std::string key = dxfSymbolNameKey(m_currentDxfBlockName);
     const std::string name = m_currentDxfBlockName;
@@ -1434,8 +1411,7 @@ bool dxfRW::completeCurrentDxfBlockBody() {
         || !m_dxfBlockSectionActive)
         return true;
     if (key.empty() || blockMap.count(key) == 0) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     return recordEmittedDxfBlockBody(name);
 }
@@ -1529,8 +1505,7 @@ bool dxfRW::writeBlockEndWithHandle(const DRW_Block *footer,
     if (!preflightDxfWrite() || !writingBlock
         || (footer != nullptr
             && (!footer->getIsEnd() || !preflightEntity(footer)))) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
 
     RecordStateScope state(*this);
@@ -1542,12 +1517,10 @@ bool dxfRW::writeBlockEndWithHandle(const DRW_Block *footer,
     if (version > DRW::AC1009) {
         if (emittedHandle == 0
             && !checkedDxfHandleOffset(currHandle, 2, emittedHandle)) {
-            m_writeError = true;
-            return false;
+            return failDxfWrite();
         }
         if (emittedHandle == 0) {
-            m_writeError = true;
-            return false;
+            return failDxfWrite();
         }
     }
     if (version > DRW::AC1009
@@ -1563,18 +1536,15 @@ bool dxfRW::writeBlockEndWithHandle(const DRW_Block *footer,
             writer->writeString(330, toHexStr(currHandle));
     }
     if (!writeBlockEndCommonFields(end)) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
 
     if (writer->hasWriteError() || !completeCurrentDxfBlockBody()) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     writingBlock = false;
     if (!record.commit()) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     state.commit();
     return true;
@@ -1582,13 +1552,11 @@ bool dxfRW::writeBlockEndWithHandle(const DRW_Block *footer,
 
 bool dxfRW::writeBlock(DRW_Block *bk){
     if (!preflightEntity(bk) || m_collectingBlockRecords || m_dxfFixedPaperContentActive) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     if (bk->xrefUnloaded
         && (version <= DRW::AC1014 || (bk->flags & 4) == 0)) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
 
     const auto emittedBlockReference = [this](std::uint32_t source) {
@@ -1620,13 +1588,11 @@ bool dxfRW::writeBlock(DRW_Block *bk){
     if (version > DRW::AC1009) {
         const auto blockRecord = blockMap.find(dxfSymbolNameKey(bk->name));
         if (blockRecord == blockMap.end()) {
-            m_writeError = true;
-            return false;
+            return failDxfWrite();
         }
         blockRecordHandle = static_cast<std::uint32_t>(blockRecord->second);
         if (!checkedDxfHandleOffset(blockRecordHandle, 1, blockHandle)) {
-            m_writeError = true;
-            return false;
+            return failDxfWrite();
         }
     }
     RecordStateScope state(*this, bk);
@@ -1712,15 +1678,13 @@ bool dxfRW::writeBlock(DRW_Block *bk){
     if (writer->hasWriteError()) {
         writingBlock = wasWritingBlock;
         currHandle = previousHandle;
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     m_currentDxfBlockName = bk->name;
     if (!record.commit()) {
         writingBlock = wasWritingBlock;
         currHandle = previousHandle;
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     state.commit();
     return true;

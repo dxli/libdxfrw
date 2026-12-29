@@ -240,8 +240,7 @@ bool dxfRW::writeLineType(DRW_LType *ent){
         || normalized.path.size() >
             static_cast<std::size_t>(std::numeric_limits<std::int16_t>::max())
         || !normalized.validateDxf()) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     const bool hasComplexSegments = std::any_of(
         normalized.segments.cbegin(), normalized.segments.cend(),
@@ -268,8 +267,7 @@ bool dxfRW::writeLineType(DRW_LType *ent){
     if (version > DRW::AC1009 && ent->handle != 0
         && ent->handle != DRW::NoHandle
         && !bindSourceEntityHandle(ent->handle, allocatedHandle)) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     if (version > DRW::AC1009
         && !recordSourceLinetypeTarget(ent->handle, strname,
@@ -341,8 +339,7 @@ bool dxfRW::writeLineType(DRW_LType *ent){
     if (!result || writer->hasWriteError())
         return failDxfWrite();
     if (!preflightDxfWrite() || !recordDxfTableRow() || !record.commit()) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     state.commit();
     return true;
@@ -353,8 +350,7 @@ bool dxfRW::recordDxfTableRow() noexcept {
         return true;
     if (!DRW::intern::dxfTableCapacityFitsGroup70(
             m_dxfTableRowCount + 1u)) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     ++m_dxfTableRowCount;
     return true;
@@ -421,8 +417,7 @@ bool dxfRW::writeLayer(DRW_Layer *ent){
                 || ent->lWeight != DRW_LW_Conv::widthDefault
                 || (hasPlotStyle && plotStyle != 0x0Fu)))
         || (sourceBound && hasPlotStyle && plotStyle != sourcePlotStyle)) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     RecordStateScope state(*this, static_cast<DRW_TableEntry*>(ent));
     DxfWriterRecordScope record(*writer);
@@ -532,8 +527,7 @@ bool dxfRW::writeLayer(DRW_Layer *ent){
         || (version > DRW::AC1009 && ent->handle != 0u && ent->handle != DRW::NoHandle
             && !bindDxfWriteSourceTableHandle(ent->handle, allocatedHandle, isLayerZero))
         || !record.commit()) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     state.commit();
     return true;
@@ -542,8 +536,7 @@ bool dxfRW::writeLayer(DRW_Layer *ent){
 bool dxfRW::writeTextstyle(DRW_Textstyle *ent){
     if (!preflightTableEntry(ent)
         || !ent->validateDxf()) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     // R12 has no standalone font-family projection. Only the recognized ACAD
     // font XDATA can carry a nondefault value through the legacy path.
@@ -602,14 +595,12 @@ bool dxfRW::writeTextstyle(DRW_Textstyle *ent){
                     ent->handle, name);
                 if (!inserted.second) {
                     m_dxfWriteMutations.resize(sourceNameCheckpoint);
-                    m_writeError = true;
-                    return false;
+                    return failDxfWrite();
                 }
             } catch (...) {
                 m_sourceTextStyleNamesByHandle.erase(ent->handle);
                 m_dxfWriteMutations.resize(sourceNameCheckpoint);
-                m_writeError = true;
-                return false;
+                return failDxfWrite();
             }
         }
         }
@@ -657,8 +648,7 @@ bool dxfRW::writeTextstyle(DRW_Textstyle *ent){
         || (version > DRW::AC1009 && ent->handle != 0u && ent->handle != DRW::NoHandle
             && !bindDxfWriteSourceTableHandle(ent->handle, allocatedHandle))
         || !record.commit()) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     state.commit();
     return true;
@@ -849,8 +839,7 @@ bool dxfRW::writeVport(DRW_Vport *ent){
         || (version > DRW::AC1009 && ent->handle != 0u && ent->handle != DRW::NoHandle
             && !bindDxfWriteSourceTableHandle(ent->handle, allocatedHandle))
         || !record.commit()) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     state.commit();
     return true;
@@ -1625,8 +1614,7 @@ bool dxfRW::writeView(DRW_View *ent){
         }
     }
     if (!preflightDxfWrite() || !recordDxfTableRow() || !record.commit()) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     state.commit();
     return true;
@@ -1720,8 +1708,7 @@ bool dxfRW::writeUCS(DRW_UCS *ent){
     if (!result || writer->hasWriteError())
         return failDxfWrite();
     if (!preflightDxfWrite() || !recordDxfTableRow() || !record.commit()) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     state.commit();
     return true;
@@ -1735,8 +1722,7 @@ bool dxfRW::writeAppId(DRW_AppId *ent){
         return failDxfWrite();
     if (!preflightTableEntry(ent)
         || !ent->validateDxf()) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     const std::string strname = dxfSymbolNameKey(ent->name);
     // The built-in is serialized by writeTables before this callback. Bind
@@ -1767,8 +1753,7 @@ bool dxfRW::writeAppId(DRW_AppId *ent){
         return true;
     }
     if (m_registeredDxfXdataAppIds.count(strname) != 0) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     RecordStateScope state(*this, ent);
     DxfWriterRecordScope record(*writer);
@@ -1806,17 +1791,14 @@ bool dxfRW::writeAppId(DRW_AppId *ent){
         || (version > DRW::AC1009 && ent->handle != 0u && ent->handle != DRW::NoHandle
             && !bindDxfWriteSourceTableHandle(ent->handle, allocatedHandle))
         || !record.commit()) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     try {
         if (!m_registeredDxfXdataAppIds.insert(strname).second) {
-            m_writeError = true;
-            return false;
+            return failDxfWrite();
         }
     } catch (...) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     state.commit();
     return true;

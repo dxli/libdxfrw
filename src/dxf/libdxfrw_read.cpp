@@ -592,8 +592,7 @@ bool dxfRW::allocateDxfHandle(std::uint32_t& handle) noexcept {
     try {
         handle = m_handleAllocator->next();
     } catch (...) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     return handle != 0;
 }
@@ -1408,8 +1407,7 @@ void dxfRW::seedReservedDxf() {
 
 bool dxfRW::writeRequiredString(int code, const std::string& value) {
     if (!preflightDxfWrite() || !writer->writeString(code, value)) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     return true;
 }
@@ -1418,8 +1416,7 @@ bool dxfRW::preflightDxfWrite() noexcept {
     const auto* lightListScope = findLightListResolver(this);
     if ((lightListScope && (lightListScope->resolving || lightListScope->failed))
         || lightPreviewResolverActive(this) || m_dxfWriteInspecting || m_dxfWriteFinalizing || m_writeError || writer == nullptr || writer->hasWriteError()) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     // The writer owns the profile admitted at write entry. Callback setters
     // select later operations; do not change widths partway through a file.
@@ -1434,16 +1431,14 @@ bool dxfRW::preflightDxfWrite() noexcept {
 
 bool dxfRW::preflightEntity(const DRW_Entity *ent) {
     if (!preflightDxfWrite() || ent == nullptr) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     // Do not let a public tag mutation route the source-only column carrier
     // through an inherited POINT/LINE/TEXT writer and discard its payload.
     if (dynamic_cast<const DRW_MTextLegacyColumns*>(ent) != nullptr)
         return rejectDxfWriteWithReason("MTEXT", "legacy column source has no qualified serializer");
     if (!isValidDxfEntityFields(*ent)) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     // R12 LINE has no per-entity linetype scale or visibility field in the
     // versioned DXF profile. Refuse to silently discard either property.
@@ -1478,8 +1473,7 @@ bool dxfRW::preflightEntity(const DRW_Entity *ent) {
         return false;
     }
     if (version >= DRW::AC1014 && !isValidDxfAppData(ent->appData)) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     if (const auto* dimension = dynamic_cast<const DRW_Dimension*>(ent)) {
         const DRW_Coord scale = dimension->getAnonymousBlockScale();
@@ -1521,19 +1515,16 @@ bool dxfRW::writeEntityReferenceGroups(const DRW_Entity *ent) {
     if (!ent->reactorHandles.empty() && !hasReactorsAppGroup) {
         if (!DRW::reserve(reactors,
                           static_cast<int>(ent->reactorHandles.size()))) {
-            m_writeError = true;
-            return false;
+            return failDxfWrite();
         }
         for (const std::uint32_t source : ent->reactorHandles) {
             if (source == 0u) {
-                m_writeError = true;
-                return false;
+                return failDxfWrite();
             }
             const std::uint32_t emitted = m_referenceResolver
                 ? resolveReference(source) : remapObjectHandle(source);
             if (!m_referenceResolver && emitted == 0u) {
-                m_writeError = true;
-                return false;
+                return failDxfWrite();
             }
             if (emitted != 0u)
                 reactors.push_back(emitted);
@@ -1546,8 +1537,7 @@ bool dxfRW::writeEntityReferenceGroups(const DRW_Entity *ent) {
             ? resolveReference(sourceXDictionary)
             : remapObjectHandle(sourceXDictionary);
         if (!m_referenceResolver && emittedXDictionary == 0u) {
-            m_writeError = true;
-            return false;
+            return failDxfWrite();
         }
     }
 
@@ -1670,8 +1660,7 @@ bool dxfRW::preflightDxfClasses() {
     if (m_dxfClassesInputRejected
         || !estimateDxfClassMetadataRetainedBytes(
             m_dxfClasses, DRW::kMaxDxfBinaryPayloadBytes, estimate)) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
 
     std::unordered_set<std::string> recordNames;
@@ -1681,22 +1670,18 @@ bool dxfRW::preflightDxfClasses() {
         classNames.reserve(m_dxfClasses.size());
         for (const DRW_Class& cls : m_dxfClasses) {
             if (!isSafeDxfClassMetadata(cls)) {
-                m_writeError = true;
-                return false;
+                return failDxfWrite();
             }
             if (!cls.recName.empty()
                 && !recordNames.insert(dxfSymbolNameKey(cls.recName)).second) {
-                m_writeError = true;
-                return false;
+                return failDxfWrite();
             }
             if (!classNames.insert(dxfSymbolNameKey(cls.className)).second) {
-                m_writeError = true;
-                return false;
+                return failDxfWrite();
             }
         }
     } catch (...) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     m_dxfClassesFrozen = true;
     return true;
@@ -1709,8 +1694,7 @@ bool dxfRW::rejectUnsupportedDxfWrite(const char* recordName) noexcept {
 
 bool dxfRW::leaveOutUnsupportedDxfWrite(const char* recordName) noexcept {
     if (!m_dxfWriteAttemptActive || recordName == nullptr) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     try {
         const std::string label = std::string(recordName)
@@ -1720,7 +1704,6 @@ bool dxfRW::leaveOutUnsupportedDxfWrite(const char* recordName) noexcept {
             ++count;
         return true;
     } catch (...) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
 }

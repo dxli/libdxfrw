@@ -175,8 +175,7 @@ bool dxfRW::bindSourceBlockHandle(const DRW_Block *block,
         recordOperationDiagnostic(DRW::OperationPhase::Blocks,
             DRW::OperationCause::ValidationFailure, messages.code, message,
             0, false, sourceHandle, true);
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     };
     if (emittedHandle == 0 || emittedHandle == DRW::NoHandle)
         return reject(messages.invalid);
@@ -226,8 +225,7 @@ bool dxfRW::validateSourceBlockEndOwner(
         "dxf-block-end-source-owner",
         "source ENDBLK owner does not resolve to its emitted BLOCK_RECORD",
         0, false, sourceOwnerHandle, true);
-    m_writeError = true;
-    return false;
+    return failDxfWrite();
 }
 
 std::uint32_t dxfRW::remapObjectHandle(std::uint32_t handle) const noexcept {
@@ -370,8 +368,7 @@ bool dxfRW::writePoint(DRW_Point *ent) {
     if (!ent->extData.empty() && !writeExtData(ent->extData))
         return false;
     if (!preflightDxfWrite() || !record.commit()) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     state.commit();
     return true;
@@ -434,8 +431,7 @@ bool dxfRW::writeProxyEntity(
             "proxy-entity-profile-unqualified",
             "proxy entity has an unresolved class, reference, payload, or version profile",
             0, false, ent->handle, ent->handle != 0u);
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
 
     if (!ent->m_objectIdRefs.empty()) {
@@ -447,8 +443,7 @@ bool dxfRW::writeProxyEntity(
                 "proxy entity object-ID references lack a resolvable "
                 "supported role or target",
                 0, false, ent->handle, ent->handle != 0u);
-            m_writeError = true;
-            return false;
+            return failDxfWrite();
         };
         if (!resolver
             || ent->m_objectIdRefs.size() > DRW::kMaxDxfRawRecordGroups
@@ -513,8 +508,7 @@ bool dxfRW::writeProxyEntity(
         return failDxfWrite();
 
     if (!preflightDxfWrite() || !record.commit()) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     state.commit();
     return true;
@@ -939,8 +933,7 @@ bool dxfRW::write3dface(DRW_3Dface *ent){
         return rejectDxfWriteWithReason("3DFACE", "shadow mode is not retained for this DXF target");
     if (ent->invisibleflag < DRW_3Dface::NoEdge
         || ent->invisibleflag > DRW_3Dface::AllEdges) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     EntityRecordScope scope(*this, ent);
     writer->writeString(0, "3DFACE");
@@ -962,8 +955,7 @@ bool dxfRW::writeLWPolyline(DRW_LWPolyline *ent){
     if (version <= DRW::AC1009)
         return rejectUnsupportedDxfWrite("LWPOLYLINE");
     if (writer == nullptr || ent == nullptr || !ent->validatePayloadFields()) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     // This writer omits per-entity lineweight for R14. Refuse explicit
     // weights before emitting this LWPOLYLINE; keep existing sentinel behavior.
@@ -1029,8 +1021,7 @@ bool dxfRW::writePolyline(DRW_Polyline *ent) {
                            return vertex == nullptr
                                || !vertex->validatePayloadFields();
                        })) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     // This writer omits these common fields on an R12 classic 2D POLYLINE.
     // Scope the refusal to the selected flags-zero form and actual serializer;
@@ -1225,8 +1216,7 @@ bool dxfRW::writePolyline(DRW_Polyline *ent) {
     if (!writeSequenceEnd(ent->seqEndEntity.get(), parentHandle))
         return false;
     if (!preflightDxfWrite() || !record.commit()) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     state.commit();
     return true;
@@ -1248,8 +1238,7 @@ bool dxfRW::writeSpline(DRW_Spline *ent){
                    > static_cast<std::size_t>(std::numeric_limits<std::int16_t>::max())
             || ent->fitlist.size()
                    > static_cast<std::size_t>(std::numeric_limits<std::int16_t>::max())) {
-            m_writeError = true;
-            return false;
+            return failDxfWrite();
         }
         EntityRecordScope scope(*this, ent);
         writer->writeString(0, "SPLINE");
@@ -1295,8 +1284,7 @@ bool dxfRW::writeHelix(DRW_Helix *ent){
             || !std::isfinite(ent->turns)
             || !std::isfinite(ent->turnHeight)
             || ent->constraintType > 2) {
-            m_writeError = true;
-            return false;
+            return failDxfWrite();
         }
         EntityRecordScope scope(*this, ent);
         writer->writeString(0, "HELIX");
@@ -1656,8 +1644,7 @@ bool dxfRW::writeHatch(DRW_Hatch *ent){
         if (!preflightDxfWrite())
             return false;
         if (ent == nullptr || writer == nullptr) {
-            m_writeError = true;
-            return false;
+            return failDxfWrite();
         }
         // Keep payload representability refusals retryable. The common entity
         // preflight latches failures for the whole output operation.
@@ -1739,8 +1726,7 @@ bool dxfRW::writeMPolygon(DRW_MPolygon *ent){
         if (!preflightDxfWrite())
             return false;
         if (ent == nullptr || writer == nullptr) {
-            m_writeError = true;
-            return false;
+            return failDxfWrite();
         }
         // Match HATCH: reject unrepresentable gradient companions before the
         // common preflight makes the refusal sticky.
@@ -1874,8 +1860,7 @@ bool dxfRW::writeLeader(DRW_Leader *ent){
     if (writer == nullptr || ent == nullptr || !ent->validatePayloadFields()
         || ent->vertexlist.size()
                > static_cast<std::size_t>(std::numeric_limits<std::int16_t>::max())) {
-        m_writeError = true;
-        return false;
+        return failDxfWrite();
     }
     if (!preflightDimensionStyleName(ent->style, ent->handle))
         return false;
