@@ -1735,89 +1735,39 @@ bool DRW_LWPolyline::parseCode(int code, const std::unique_ptr<dxfReader>& reade
         // a later grouped coordinate sequence has no unambiguous binding.
         return false;
     }
-    const auto vertexForField = [this](std::size_t field)
-            -> std::shared_ptr<DRW_Vertex2D> {
-        if (field >= m_dxfVertexFieldCounts.size())
-            return nullptr;
-        std::uint32_t& state = m_dxfVertexFieldCounts[field];
-        const std::uint32_t occurrence = field == 0u
-            ? state & lwpolylineCountMask : state;
-        if (occurrence >= static_cast<std::uint32_t>(kMaxLWPolylineVertices)
-            || (m_dxfVertexCountSeen
-                && occurrence >= static_cast<std::uint32_t>(vertexnum)))
-            return nullptr;
-        const bool parserHasNoVertexFields = std::all_of(
-            m_dxfVertexFieldCounts.cbegin(), m_dxfVertexFieldCounts.cend(),
-            [](std::uint32_t count) { return count == 0; });
-        if (field == 0u && occurrence == 0u && parserHasNoVertexFields
-            && vertlist.size()
-                >= static_cast<std::size_t>(kMaxLWPolylineVertices))
-            return nullptr;
-        const std::uint32_t xCount = m_dxfVertexFieldCounts[0]
-            & lwpolylineCountMask;
-        const bool ordinal = (m_dxfVertexFieldCounts[0]
-            & lwpolylineGrouped) != 0u;
-        if (field >= 2u && !ordinal && xCount != 0u && state == xCount)
-            return nullptr; // Duplicate optional field on this vertex.
-        const std::size_t index = field >= 2u && !ordinal && xCount != 0u
-            ? xCount - 1u : occurrence;
-        if (m_dxfVertexCountSeen && index >= static_cast<std::size_t>(vertexnum))
-            return nullptr;
-        if (index >= vertlist.size()) {
-            const std::size_t required = index + 1u;
-            if (!DRW::reserve(vertlist, required))
-                return nullptr;
-            while (vertlist.size() < required) {
-                auto parsedVertex = makeVertex2DNoThrow();
-                if (!parsedVertex)
-                    return nullptr;
-                vertlist.push_back(std::move(parsedVertex));
-            }
-        }
-        if (field == 0u)
-            state = (state & ~lwpolylineCountMask) | (occurrence + 1u);
-        else if (field >= 2u && !ordinal && xCount != 0u)
-            state = xCount; // One-based index of the last bound vertex.
-        else
-            ++state;
-        if (field >= 2u)
-            m_dxfVertexFieldCounts[0] |= lwpolylineSawOptional;
-        vertex = vertlist[index];
-        return vertex;
-    };
     switch (code) {
     case 10: {
-        const auto current = vertexForField(0u);
+        const auto current = bindDxfVertexField(0u);
         if (!current)
             return false;
         current->x = reader->getDouble();
         break; }
     case 20: {
-        const auto current = vertexForField(1u);
+        const auto current = bindDxfVertexField(1u);
         if (!current)
             return false;
         current->y = reader->getDouble();
         break; }
     case 40: {
-        const auto current = vertexForField(2u);
+        const auto current = bindDxfVertexField(2u);
         if (!current)
             return false;
         current->stawidth = reader->getDouble();
         break; }
     case 41: {
-        const auto current = vertexForField(3u);
+        const auto current = bindDxfVertexField(3u);
         if (!current)
             return false;
         current->endwidth = reader->getDouble();
         break; }
     case 42: {
-        const auto current = vertexForField(4u);
+        const auto current = bindDxfVertexField(4u);
         if (!current)
             return false;
         current->bulge = reader->getDouble();
         break; }
     case 91: {
-        const auto current = vertexForField(5u);
+        const auto current = bindDxfVertexField(5u);
         if (!current)
             return false;
         current->identifier = reader->getInt32();
@@ -1865,6 +1815,56 @@ bool DRW_LWPolyline::parseCode(int code, const std::unique_ptr<dxfReader>& reade
     }
 
     return true;
+}
+
+std::shared_ptr<DRW_Vertex2D> DRW_LWPolyline::bindDxfVertexField(
+        std::size_t field) {
+    if (field >= m_dxfVertexFieldCounts.size())
+        return nullptr;
+    std::uint32_t& state = m_dxfVertexFieldCounts[field];
+    const std::uint32_t occurrence = field == 0u
+        ? state & lwpolylineCountMask : state;
+    if (occurrence >= static_cast<std::uint32_t>(kMaxLWPolylineVertices)
+        || (m_dxfVertexCountSeen
+            && occurrence >= static_cast<std::uint32_t>(vertexnum)))
+        return nullptr;
+    const bool parserHasNoVertexFields = std::all_of(
+        m_dxfVertexFieldCounts.cbegin(), m_dxfVertexFieldCounts.cend(),
+        [](std::uint32_t count) { return count == 0; });
+    if (field == 0u && occurrence == 0u && parserHasNoVertexFields
+        && vertlist.size() >= static_cast<std::size_t>(kMaxLWPolylineVertices))
+        return nullptr;
+    const std::uint32_t xCount = m_dxfVertexFieldCounts[0]
+        & lwpolylineCountMask;
+    const bool ordinal = (m_dxfVertexFieldCounts[0]
+        & lwpolylineGrouped) != 0u;
+    if (field >= 2u && !ordinal && xCount != 0u && state == xCount)
+        return nullptr; // Duplicate optional field on this vertex.
+    const std::size_t index = field >= 2u && !ordinal && xCount != 0u
+        ? xCount - 1u : occurrence;
+    if (m_dxfVertexCountSeen && index >= static_cast<std::size_t>(vertexnum))
+        return nullptr;
+    if (index >= vertlist.size()) {
+        const std::size_t required = index + 1u;
+        if (!DRW::reserve(vertlist, required))
+            return nullptr;
+        while (vertlist.size() < required) {
+            auto parsedVertex = makeVertex2DNoThrow();
+            if (!parsedVertex)
+                return nullptr;
+            vertlist.push_back(std::move(parsedVertex));
+        }
+    }
+    if (field == 0u)
+        state = (state & ~lwpolylineCountMask) | (occurrence + 1u);
+    else if (field >= 2u && !ordinal && xCount != 0u)
+        state = xCount; // One-based index of the last bound vertex.
+    else
+        ++state;
+    if (field >= 2u)
+        m_dxfVertexFieldCounts[0] |= lwpolylineSawOptional;
+    vertex = vertlist[index];
+    return vertex;
 }
 
 bool DRW_LWPolyline::validateDxf() const {

@@ -453,6 +453,7 @@ public:
 	std::vector<std::shared_ptr<DRW_Vertex2D>> vertlist;  /*!< vertex list */
 
 private:
+    std::shared_ptr<DRW_Vertex2D> bindDxfVertexField(std::size_t field);
     bool m_dxfVertexCountSeen = false;
     // DXF parser-only state for 10, 20, 40, 41, 42 and 91. X's unused high
     // bits mark grouped/optional mode; optional slots hold occurrence ordinals
