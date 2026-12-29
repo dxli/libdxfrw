@@ -1439,6 +1439,7 @@ bool dxfRW::processBlockRecord() {
                 if(pendingSourceStates[i].selected &&
                    !validateCapturedRawDxfObject(pendingSources[i],binFile,reader->classifierProfile()))return false;
         }
+        auto& contextRecords = m_readingContext.blockRecordMap;
         std::size_t contextRecordCount = 0u;
         std::size_t contextCopyBytes = 0u;
         static constexpr std::size_t maxSize =
@@ -1453,8 +1454,7 @@ bool dxfRW::processBlockRecord() {
         for (const DRW_Block_Record& entry : pendingPublicBlockRecords) {
             if (entry.handle == DRW::NoHandle)
                 continue;
-            if (m_readingContext.blockRecordMap.find(entry.handle)
-                    != m_readingContext.blockRecordMap.end())
+            if (contextRecords.count(entry.handle) != 0u)
                 return false;
             if (entry.insertHandles.size() > maxSize / sizeof(std::uint32_t)
                 || !addContextCopyBytes(entry.name.size())
@@ -1470,31 +1470,19 @@ bool dxfRW::processBlockRecord() {
         if (!contextCopyReservation.reserved())
             return failDxfReadRetainedBudget();
 
-        auto& contextRecords = m_readingContext.blockRecordMap;
         if (contextRecordCount > contextRecords.max_size() - contextRecords.size())
             return failDxfReadRetainedBudget();
-        std::unordered_map<std::uint32_t,
-                           DRW_ParsingContext::BlockRecordInfo>
-            stagedContextRecords;
+        decltype(m_readingContext.blockRecordMap) stagedContextRecords;
         stagedContextRecords.reserve(contextRecordCount);
         for (const DRW_Block_Record& entry : pendingPublicBlockRecords) {
             if (entry.handle == DRW::NoHandle)
                 continue;
-            DRW_ParsingContext::BlockRecordInfo contextEntry;
-            contextEntry.name = entry.name;
-            contextEntry.insUnits = entry.insUnits;
-            contextEntry.canExplode = entry.canExplode;
-            contextEntry.blockScaling = entry.blockScaling;
-            contextEntry.layoutHandle = entry.layoutHandle;
-            contextEntry.previewData = entry.previewData;
-            contextEntry.insertHandles = entry.insertHandles;
-            const auto inserted = stagedContextRecords.emplace(
-                entry.handle, std::move(contextEntry));
-            if (!inserted.second)
+            DRW_ParsingContext::BlockRecordInfo contextEntry{
+                entry.name, entry.insUnits, entry.canExplode, entry.blockScaling,
+                entry.layoutHandle, entry.previewData, entry.insertHandles};
+            if (!stagedContextRecords.emplace(entry.handle, std::move(contextEntry)).second)
                 return false;
         }
-        if (contextRecordCount > contextRecords.max_size() - contextRecords.size())
-            return failDxfReadRetainedBudget();
         contextRecords.reserve(contextRecords.size() + contextRecordCount);
         for (auto& entry : stagedContextRecords) {
             const auto inserted = contextRecords.emplace(
