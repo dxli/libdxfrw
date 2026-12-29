@@ -2008,6 +2008,7 @@ int main(int argc, char** argv) {
     if (dwgObjectVectorCliCases02Result != kNoDwgObjectVectorCliCase)
         return dwgObjectVectorCliCases02Result;
     TestContext context;
+    testLegacyEntityPrologueSize(context);
     testAc1018PlusLayerBodyHandleRoles(context);
     testAc1015PlusDimstyleBodyHandleRoles(context);
     testAc1012PlusVportHandleRoles(context);

@@ -1,4 +1,42 @@
 namespace {
+void testLegacyEntityPrologueSize(TestContext& t) {
+    for (const auto version : {DRW::AC1012, DRW::AC1014}) {
+        dwgBufferW body;
+        body.putObjType(version, 1u); // TEXT type, common prefix only
+        body.putHandle(handle(0x83u));
+        body.putBitShort(0u); // no EED
+        body.putBit(0u); // no graphics
+        const std::size_t sizeBit = body.bitCount();
+        body.putRawLong32(0u);
+        body.put2Bits(2u); // model space
+        body.putBitLong(0); // reactors
+        body.putBit(1u); // BYLAYER linetype
+        body.putBit(1u); // no links
+        body.putBitShort(256u); // BYLAYER color
+        body.putBitDouble(1.0);
+        body.putBitShort(0u); // visible
+        const auto endBit = static_cast<std::uint32_t>(body.bitCount());
+        const std::uint8_t sizeBytes[] = {
+            static_cast<std::uint8_t>(endBit),
+            static_cast<std::uint8_t>(endBit >> 8u),
+            static_cast<std::uint8_t>(endBit >> 16u),
+            static_cast<std::uint8_t>(endBit >> 24u)};
+        const bool patched = body.patchRawBytesAtBit(sizeBit, sizeBytes, 4u);
+        t.expect(patched, "legacy entity prologue size vector builds");
+        body.putRawChar8(0u); // trailing handle data
+        body.alignToByte();
+        for (const std::uint32_t stale : {0u, 8u, 72u, 0xAAAAAAAAu}) {
+            CommonEntityHandleCodecProbe entity;
+            dwgBuffer input(body.data().data(), body.data().size());
+            const bool parsed = entity.parseCommonPrefix(version, input, stale);
+            t.expect(parsed && input.isGood() && entity.handle == 0x83u
+                         && entity.objectSizeForTest() == endBit
+                         && entity.dataEndForTest() == endBit,
+                     "legacy entity prologue uses its wire size instead of stale state");
+        }
+    }
+}
+
 bool testAc1018AndAc1021TableBasicCells(
         TestContext& t, TableDwgCodecProbe& table) {
     R2007TableFrame ac1018VisibleTopBorderFrame;

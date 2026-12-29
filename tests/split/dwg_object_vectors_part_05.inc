@@ -177,6 +177,15 @@ public:
 
 class CommonEntityHandleCodecProbe final : public DRW_Line {
 public:
+    bool parseCommonPrefix(DRW::Version version, dwgBuffer& input,
+                           std::uint32_t staleSize) {
+        objSize = staleSize;
+        return DRW_Entity::parseDwg(version, &input, nullptr, 0u);
+    }
+
+    std::uint32_t objectSizeForTest() const { return objSize; }
+    std::uint64_t dataEndForTest() const { return dwgDataEndBit; }
+
     bool encodeCommonData(DRW::Version version, dwgBufferW& output) {
         return encodeDwgCommon(version, &output);
     }

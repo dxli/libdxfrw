@@ -539,7 +539,10 @@ bool DRW_Entity::parseDwg(DRW::Version version, dwgBuffer *buf, dwgBuffer* strBu
     // entity-specific readers below.  Only a caller that supplies the real
     // modern string cursor can require the footer here; the null-cursor form
     // is retained for isolated common-prefix tests without object framing.
-    std::uint64_t bodyEndBit = proxyEntityEndBit(*buf, objSize);
+    // R13/R14 place the size after EED and graphics. Until it is read,
+    // only the supplied frame can bound the common prefix.
+    std::uint64_t bodyEndBit = proxyEntityEndBit(
+        *buf, version < DRW::AC1015 ? 0u : objSize);
     if (version > DRW::AC1021 && strBuf != nullptr) {
         dwgBuffer stringBoundary = strBuf->forkIndependent();
         if (!stringBoundary.seekR2007StringStream(objSize))
@@ -641,6 +644,7 @@ bool DRW_Entity::parseDwg(DRW::Version version, dwgBuffer *buf, dwgBuffer* strBu
         objSize = parsedObjectSize;  //RL 32bits object size in bits
         DRW_DBG(" Object size in bits: "); DRW_DBG(objSize); DRW_DBG("\n");
         bodyEndBit = proxyEntityEndBit(*buf, objSize);
+        dwgDataEndBit = bodyEndBit;
     }
 
     std::uint8_t entmode = 0;

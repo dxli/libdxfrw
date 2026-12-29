@@ -15,6 +15,14 @@ unreadable optional cell string and a successful same-object retry. These
 results qualify the two named controls only. The full private LibreCAD suite
 still has inaccessible test interfaces and remains unqualified.
 
+## R13 and R14 entity prologues
+
+The bundled “DWG R14 entity prologue ignores a stale object size” control
+seeds the previous object size before reading a new common prefix. R13 and R14
+store the size after EED and graphics, so the reader bounds the initial prefix
+by the supplied frame and then uses the wire size. The standalone object-vector
+test covers both versions and four stale values.
+
 The bundled LibreCAD suite cannot compile unchanged against the standalone
 provider. A syntax-only compile with the error limit disabled reports 153
 errors. Of these, 95 refer to the old block-walk outcome type, 38 to the
